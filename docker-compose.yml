@@ -1,0 +1,109 @@
+# Local dependencies of Aegis: model backend (Ollama), PII detection (Presidio), policy (OPA), identity (Keycloak).
+#
+# PostgreSQL is not defined here: development reuses an existing PostgreSQL 17 instance on localhost:5432
+# (see README.md). Connection details come from user-secrets, never from this file.
+#
+#   docker compose up -d
+#   docker exec aegis-ollama ollama pull llama3.2:1b
+#
+# vLLM needs an NVIDIA GPU with CUDA. It is opt-in:
+#   docker compose --profile gpu up -d vllm
+# then set Aegis:Providers:Vllm:Enabled=true.
+
+name: aegis
+
+services:
+  ollama:
+    image: ollama/ollama:latest
+    container_name: aegis-ollama
+    ports:
+      - "11434:11434"
+    volumes:
+      - ollama-data:/root/.ollama
+    environment:
+      # Keep the last-used model resident so health checks and first tokens stay fast.
+      OLLAMA_KEEP_ALIVE: "30m"
+    healthcheck:
+      test: ["CMD", "ollama", "list"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+      start_period: 10s
+    restart: unless-stopped
+
+  # PII detection (NER + patterns + checksums). Aegis calls POST /analyze; anonymization is done in Aegis so
+  # placeholders can be numbered consistently and reversed. First start downloads ~2 GB; needs ~1.5 GB RAM.
+  presidio-analyzer:
+    image: mcr.microsoft.com/presidio-analyzer:latest
+    container_name: aegis-presidio-analyzer
+    ports:
+      - "5002:3000"
+    restart: unless-stopped
+
+  # Policy decisions (allow / block / redact). Starts empty: Aegis publishes the active policy version from
+  # PostgreSQL (policy_versions) and re-publishes it if OPA restarts. Until then decisions fail closed (503).
+  # The API is locked: every call except /health needs AEGIS_OPA_TOKEN (from .env; Aegis reads the same value
+  # from Aegis:Policy:Opa:Token).
+  opa:
+    image: openpolicyagent/opa:latest
+    container_name: aegis-opa
+    command:
+      - run
+      - --server
+      - --addr=0.0.0.0:8181
+      - --log-level=info
+      - --authentication=token
+      - --authorization=basic
+      - /config/authz.rego
+    environment:
+      AEGIS_OPA_TOKEN: ${AEGIS_OPA_TOKEN:?Set AEGIS_OPA_TOKEN in .env (see README)}
+    volumes:
+      - ./deploy/opa:/config:ro
+    ports:
+      - "8181:8181"
+    restart: unless-stopped
+
+  # Identity for people (OIDC). DEV ONLY: start-dev, in-container storage, demo users from deploy/keycloak.
+  # Admin console: http://localhost:8080 (admin / admin).
+  keycloak:
+    image: quay.io/keycloak/keycloak:26.6.3
+    container_name: aegis-keycloak
+    command: ["start-dev", "--import-realm", "--http-port=8080"]
+    environment:
+      KC_BOOTSTRAP_ADMIN_USERNAME: admin
+      KC_BOOTSTRAP_ADMIN_PASSWORD: admin
+    ports:
+      - "8080:8080"
+    volumes:
+      - ./deploy/keycloak:/opt/keycloak/data/import:ro
+    restart: unless-stopped
+
+  vllm:
+    profiles: ["gpu"]
+    image: vllm/vllm-openai:latest
+    container_name: aegis-vllm
+    ports:
+      - "8000:8000"
+    volumes:
+      - hf-cache:/root/.cache/huggingface
+    environment:
+      # Optional: needed only for gated Hugging Face models.
+      HUGGING_FACE_HUB_TOKEN: ${HUGGING_FACE_HUB_TOKEN:-}
+    command:
+      - --model
+      - Qwen/Qwen2.5-1.5B-Instruct
+      - --max-model-len
+      - "8192"
+    ipc: host
+    deploy:
+      resources:
+        reservations:
+          devices:
+            - driver: nvidia
+              count: all
+              capabilities: [gpu]
+    restart: unless-stopped
+
+volumes:
+  ollama-data:
+  hf-cache:

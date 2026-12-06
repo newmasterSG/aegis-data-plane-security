@@ -1,0 +1,28 @@
+<Solution>
+  <Folder Name="/ee/" />
+  <Folder Name="/ee/src/">
+    <Project Path="ee/src/Aegis.Enterprise/Aegis.Enterprise.csproj" />
+    <Project Path="ee/src/Aegis.Licensing/Aegis.Licensing.csproj" />
+  </Folder>
+  <Folder Name="/ee/tests/">
+    <Project Path="ee/tests/Aegis.Licensing.Tests/Aegis.Licensing.Tests.csproj" />
+  </Folder>
+  <Folder Name="/src/">
+    <Project Path="src/Aegis.Api/Aegis.Api.csproj" />
+    <Project Path="src/Aegis.Audit/Aegis.Audit.csproj" />
+    <Project Path="src/Aegis.Contracts/Aegis.Contracts.csproj" />
+    <Project Path="src/Aegis.Gateway/Aegis.Gateway.csproj" />
+    <Project Path="src/Aegis.Infrastructure/Aegis.Infrastructure.csproj" />
+    <Project Path="src/Aegis.Policy/Aegis.Policy.csproj" />
+    <Project Path="src/Aegis.Providers/Aegis.Providers.csproj" />
+    <Project Path="src/Aegis.Security/Aegis.Security.csproj" />
+  </Folder>
+  <Folder Name="/tests/">
+    <Project Path="tests/Aegis.Api.Tests/Aegis.Api.Tests.csproj" />
+    <Project Path="tests/Aegis.Gateway.Tests/Aegis.Gateway.Tests.csproj" />
+    <Project Path="tests/Aegis.Infrastructure.Tests/Aegis.Infrastructure.Tests.csproj" />
+    <Project Path="tests/Aegis.Policy.Tests/Aegis.Policy.Tests.csproj" />
+    <Project Path="tests/Aegis.Providers.Tests/Aegis.Providers.Tests.csproj" />
+    <Project Path="tests/Aegis.Security.Tests/Aegis.Security.Tests.csproj" />
+  </Folder>
+</Solution>

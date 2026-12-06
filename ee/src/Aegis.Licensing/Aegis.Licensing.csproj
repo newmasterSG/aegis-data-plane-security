@@ -1,0 +1,35 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <InternalsVisibleTo Include="Aegis.Licensing.Tests" />
+    <InternalsVisibleTo Include="Aegis.LicenseServer.Tests" />
+  </ItemGroup>
+
+  <!--
+    Trusted license signing keys (public keys only, file name = key id). Compiled in, not configured: a key read from
+    configuration would let anyone sign their own license. Development keys are trusted by Debug builds only.
+  -->
+  <ItemGroup>
+    <EmbeddedResource Include="Keys\Production\*.pem" Exclude="Keys\**\*.private.pem" LogicalName="Aegis.Licensing.Keys.%(Filename).pem" />
+    <EmbeddedResource Include="Keys\Development\*.pem" Exclude="Keys\**\*.private.pem" LogicalName="Aegis.Licensing.Keys.%(Filename).pem" Condition="'$(Configuration)' == 'Debug'" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <PackageReference Include="Microsoft.Extensions.Diagnostics.HealthChecks" Version="10.0.15" />
+    <PackageReference Include="Microsoft.Extensions.Hosting.Abstractions" Version="10.0.15" />
+    <PackageReference Include="Microsoft.Extensions.Http" Version="10.0.15" />
+    <PackageReference Include="Microsoft.Extensions.Options.ConfigurationExtensions" Version="10.0.15" />
+    <PackageReference Include="Microsoft.Extensions.Options.DataAnnotations" Version="10.0.15" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\..\..\src\Aegis.Contracts\Aegis.Contracts.csproj" />
+  </ItemGroup>
+
+</Project>

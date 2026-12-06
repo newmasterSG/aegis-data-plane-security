@@ -1,0 +1,79 @@
+@host = http://localhost:5146
+# Paste the key printed by: dotnet run --project src/Aegis.Api -- seed-dev
+@key = aeg_REPLACE_ME
+
+### Keycloak token for a person (alice = admin, bob = user, carol = auditor, dave = no roles)
+# @name login
+POST http://localhost:8080/realms/aegis/protocol/openid-connect/token
+Content-Type: application/x-www-form-urlencoded
+
+grant_type=password&client_id=aegis-cli&client_secret=aegis-cli-dev-secret&username=alice&password=alice-dev
+
+### Who am I (roles -> permissions)
+GET {{host}}/v1/me
+Authorization: Bearer {{login.response.body.access_token}}
+
+### Chat as a Keycloak user
+POST {{host}}/v1/chat/completions
+Authorization: Bearer {{login.response.body.access_token}}
+Content-Type: application/json
+
+{"model":"chat-default","messages":[{"role":"user","content":"Name three primary colors."}]}
+
+### Policy versions
+GET {{host}}/v1/admin/policies
+Authorization: Bearer {{login.response.body.access_token}}
+
+### Activate (or roll back to) a version
+POST {{host}}/v1/admin/policies/1/activate
+Authorization: Bearer {{login.response.body.access_token}}
+
+### Create an API key (shown once)
+POST {{host}}/v1/admin/api-keys
+Authorization: Bearer {{login.response.body.access_token}}
+Content-Type: application/json
+
+{"tenant":"dev","name":"support bot","scopes":["chat:invoke"],"expires_in_days":90}
+
+### Security events (high and above)
+GET {{host}}/v1/admin/security-events?severity=high&limit=50
+Authorization: Bearer {{login.response.body.access_token}}
+
+### Health (Postgres, Ollama, Presidio, OPA)
+GET {{host}}/health
+Accept: application/json
+
+### Clean prompt -> allow
+POST {{host}}/v1/chat/completions
+Authorization: Bearer {{key}}
+Content-Type: application/json
+
+{"model":"chat-default","messages":[{"role":"user","content":"Name three primary colors."}]}
+
+### PII -> redact: the model sees <PERSON_1>/<EMAIL_ADDRESS_1>, you get the real values back
+POST {{host}}/v1/chat/completions
+Authorization: Bearer {{key}}
+Content-Type: application/json
+
+{"model":"chat-default","messages":[{"role":"user","content":"Write a one-line greeting to John Smith (john.smith@acme.com)."}]}
+
+### Secret -> block (403 aegis_policy_blocked); nothing is sent to the model
+POST {{host}}/v1/chat/completions
+Authorization: Bearer {{key}}
+Content-Type: application/json
+
+{"model":"chat-default","messages":[{"role":"user","content":"Why is AKIAIOSFODNN7EXAMPLE rejected by AWS?"}]}
+
+### Restricted PII -> block (credit card)
+POST {{host}}/v1/chat/completions
+Authorization: Bearer {{key}}
+Content-Type: application/json
+
+{"model":"chat-default","messages":[{"role":"user","content":"Charge card 4111 1111 1111 1111 for the order."}]}
+
+### Streaming (SSE, emitted after response inspection)
+POST {{host}}/v1/chat/completions
+Authorization: Bearer {{key}}
+Content-Type: application/json
+
+{"model":"chat-default","stream":true,"messages":[{"role":"user","content":"Say hello to Maria Garcia."}]}

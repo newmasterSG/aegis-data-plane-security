@@ -1,0 +1,54 @@
+﻿<Project Sdk="Microsoft.NET.Sdk.Web">
+
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <UserSecretsId>e0df613b-38af-407a-be60-68b7d5a9efe5</UserSecretsId>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <PackageReference Include="Amazon.Extensions.Configuration.SystemsManager" Version="7.1.1" />
+    <PackageReference Include="Azure.Extensions.AspNetCore.Configuration.Secrets" Version="1.5.2" />
+    <PackageReference Include="Azure.Identity" Version="1.21.0" />
+    <PackageReference Include="Microsoft.AspNetCore.Authentication.JwtBearer" Version="10.0.15" />
+    <PackageReference Include="Microsoft.AspNetCore.OpenApi" Version="10.0.14" />
+    <PackageReference Include="Microsoft.EntityFrameworkCore.Design" Version="10.0.15">
+      <PrivateAssets>all</PrivateAssets>
+      <IncludeAssets>runtime; build; native; contentfiles; analyzers; buildtransitive</IncludeAssets>
+    </PackageReference>
+  </ItemGroup>
+
+  <ItemGroup>
+    <InternalsVisibleTo Include="Aegis.Api.Tests" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\Aegis.Contracts\Aegis.Contracts.csproj" />
+    <ProjectReference Include="..\Aegis.Gateway\Aegis.Gateway.csproj" />
+    <ProjectReference Include="..\Aegis.Infrastructure\Aegis.Infrastructure.csproj" />
+  </ItemGroup>
+
+  <!--
+    The enterprise module (ee/, under its own license) is built in when that folder exists. Without it, or with
+    -p:AegisEdition=community, the result is Aegis Community and contains no code from ee/.
+  -->
+  <PropertyGroup>
+    <AegisEnterpriseProject>$(MSBuildThisFileDirectory)..\..\ee\src\Aegis.Enterprise\Aegis.Enterprise.csproj</AegisEnterpriseProject>
+    <AegisEdition Condition="'$(AegisEdition)' == '' and Exists('$(AegisEnterpriseProject)')">enterprise</AegisEdition>
+    <AegisEdition Condition="'$(AegisEdition)' == ''">community</AegisEdition>
+    <DefineConstants Condition="'$(AegisEdition)' == 'enterprise'">$(DefineConstants);AEGIS_EE</DefineConstants>
+  </PropertyGroup>
+
+  <ItemGroup Condition="'$(AegisEdition)' == 'enterprise'">
+    <ProjectReference Include="$(AegisEnterpriseProject)" />
+  </ItemGroup>
+
+  <Target Name="AegisCheckEdition" BeforeTargets="ResolveProjectReferences">
+    <Error Condition="'$(AegisEdition)' != 'community' and '$(AegisEdition)' != 'enterprise'"
+           Text="AegisEdition must be 'community' or 'enterprise', not '$(AegisEdition)'." />
+    <Error Condition="'$(AegisEdition)' == 'enterprise' and !Exists('$(AegisEnterpriseProject)')"
+           Text="AegisEdition=enterprise needs the ee/ folder, which is missing." />
+  </Target>
+
+</Project>

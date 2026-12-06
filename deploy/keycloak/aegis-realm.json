@@ -1,0 +1,146 @@
+{
+  "realm": "aegis",
+  "displayName": "Aegis (development)",
+  "enabled": true,
+  "sslRequired": "none",
+  "accessTokenLifespan": 900,
+  "bruteForceProtected": true,
+  "roles": {
+    "realm": [
+      { "name": "aegis-user", "description": "Use the AI gateway (chat:invoke)" },
+      { "name": "aegis-pii-approved", "description": "May send ordinary PII to models unmodified (pii:allow)" },
+      { "name": "aegis-auditor", "description": "Read audit trail, security events and policies" },
+      { "name": "aegis-policy-admin", "description": "Draft and activate gateway policies" },
+      { "name": "aegis-admin", "description": "Full administration, including API keys" }
+    ]
+  },
+  "groups": [
+    {
+      "name": "tenants",
+      "subGroups": [
+        { "name": "dev" }
+      ]
+    }
+  ],
+  "clients": [
+    {
+      "clientId": "aegis-gateway",
+      "name": "Aegis gateway (resource server)",
+      "enabled": true,
+      "publicClient": false,
+      "secret": "unused-resource-server",
+      "standardFlowEnabled": false,
+      "directAccessGrantsEnabled": false,
+      "serviceAccountsEnabled": false
+    },
+    {
+      "clientId": "aegis-cli",
+      "name": "Aegis CLI / dev tools (DEV ONLY: password grant)",
+      "enabled": true,
+      "publicClient": false,
+      "secret": "aegis-cli-dev-secret",
+      "standardFlowEnabled": false,
+      "directAccessGrantsEnabled": true,
+      "serviceAccountsEnabled": false,
+      "protocolMappers": [
+        {
+          "name": "aegis-gateway-audience",
+          "protocol": "openid-connect",
+          "protocolMapper": "oidc-audience-mapper",
+          "consentRequired": false,
+          "config": {
+            "included.custom.audience": "aegis-gateway",
+            "access.token.claim": "true",
+            "id.token.claim": "false"
+          }
+        },
+        {
+          "name": "aegis-roles",
+          "protocol": "openid-connect",
+          "protocolMapper": "oidc-usermodel-realm-role-mapper",
+          "consentRequired": false,
+          "config": {
+            "claim.name": "aegis_roles",
+            "multivalued": "true",
+            "jsonType.label": "String",
+            "access.token.claim": "true",
+            "id.token.claim": "false",
+            "userinfo.token.claim": "false"
+          }
+        },
+        {
+          "name": "groups",
+          "protocol": "openid-connect",
+          "protocolMapper": "oidc-group-membership-mapper",
+          "consentRequired": false,
+          "config": {
+            "claim.name": "groups",
+            "full.path": "true",
+            "access.token.claim": "true",
+            "id.token.claim": "false",
+            "userinfo.token.claim": "false"
+          }
+        },
+        {
+          "name": "username",
+          "protocol": "openid-connect",
+          "protocolMapper": "oidc-usermodel-attribute-mapper",
+          "consentRequired": false,
+          "config": {
+            "user.attribute": "username",
+            "claim.name": "preferred_username",
+            "jsonType.label": "String",
+            "access.token.claim": "true",
+            "id.token.claim": "true",
+            "userinfo.token.claim": "true"
+          }
+        }
+      ]
+    }
+  ],
+  "users": [
+    {
+      "username": "alice",
+      "enabled": true,
+      "email": "alice@aegis.local",
+      "emailVerified": true,
+      "firstName": "Alice",
+      "lastName": "Admin",
+      "credentials": [{ "type": "password", "value": "alice-dev", "temporary": false }],
+      "realmRoles": ["aegis-admin"],
+      "groups": ["/tenants/dev"]
+    },
+    {
+      "username": "bob",
+      "enabled": true,
+      "email": "bob@aegis.local",
+      "emailVerified": true,
+      "firstName": "Bob",
+      "lastName": "User",
+      "credentials": [{ "type": "password", "value": "bob-dev", "temporary": false }],
+      "realmRoles": ["aegis-user"],
+      "groups": ["/tenants/dev"]
+    },
+    {
+      "username": "carol",
+      "enabled": true,
+      "email": "carol@aegis.local",
+      "emailVerified": true,
+      "firstName": "Carol",
+      "lastName": "Auditor",
+      "credentials": [{ "type": "password", "value": "carol-dev", "temporary": false }],
+      "realmRoles": ["aegis-auditor"]
+    },
+    {
+      "username": "dave",
+      "enabled": true,
+      "email": "dave@aegis.local",
+      "emailVerified": true,
+      "firstName": "Dave",
+      "lastName": "NoRoles",
+      "credentials": [{ "type": "password", "value": "dave-dev", "temporary": false }],
+      "realmRoles": [],
+      "groups": ["/tenants/dev"]
+    }
+  ]
+}
