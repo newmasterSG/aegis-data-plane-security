@@ -1,0 +1,296 @@
+/*
+ * Aegis design tokens (DESIGN.md §2, §3, §5).
+ *
+ * Every color in the app comes from these variables. Components use the Tailwind utilities generated from
+ * `@theme` below (bg-surface, text-fg, border-border, text-danger-fg, ...), never raw hex values.
+ *
+ * DESIGN.md name      -> Tailwind color
+ * background          -> background
+ * surface             -> surface
+ * surface-elevated    -> surface-elevated
+ * border              -> border
+ * text-primary        -> fg
+ * text-secondary      -> fg-muted
+ * accent              -> accent
+ * success/warning/... -> success, warning, danger, info  (+ -fg for text on tinted backgrounds, -tint for fills)
+ *
+ * Dark is the default. Light is selected with <html data-theme="light"> and uses its own surfaces and
+ * darker semantic text shades so status labels keep WCAG AA contrast on white (it is not an inversion).
+ */
+/* Fonts (self-hosted, no third-party font CDN) and CDK overlay styles are listed in angular.json "styles". */
+@import 'tailwindcss';
+
+@custom-variant light (&:where([data-theme='light'], [data-theme='light'] *));
+
+:root {
+  color-scheme: dark;
+
+  --aeg-background: #101318;
+  --aeg-surface: #191f28;
+  --aeg-surface-elevated: #222a35;
+  --aeg-surface-hover: #1f2631;
+  --aeg-border: #303946;
+  --aeg-border-subtle: #252d38;
+  --aeg-fg: #dce3ed;
+  --aeg-fg-muted: #929eae;
+  --aeg-fg-subtle: #6b7686;
+  --aeg-accent: #3984f7;
+  --aeg-accent-hover: #5596f8;
+  --aeg-accent-fg: #ffffff;
+  --aeg-focus: #6aa3fa;
+  --aeg-backdrop: rgb(5 7 10 / 0.6);
+
+  --aeg-success: #22c55e;
+  --aeg-success-fg: #4ade80;
+  --aeg-success-tint: rgb(34 197 94 / 0.12);
+  --aeg-warning: #eaaa35;
+  --aeg-warning-fg: #f0bf63;
+  --aeg-warning-tint: rgb(234 170 53 / 0.12);
+  --aeg-danger: #ef4444;
+  --aeg-danger-fg: #f87171;
+  --aeg-danger-tint: rgb(239 68 68 / 0.12);
+  --aeg-info: #3984f7;
+  --aeg-info-fg: #7aaefa;
+  --aeg-info-tint: rgb(57 132 247 / 0.12);
+  --aeg-neutral-tint: rgb(146 158 174 / 0.12);
+
+  /* Chart series: same hues, steps validated for color-vision deficiency against the dark surface. */
+  --aeg-chart-allowed: #16a34a;
+  --aeg-chart-redacted: #eaaa35;
+  --aeg-chart-blocked: #ef4444;
+  --aeg-chart-primary: #3984f7;
+  --aeg-chart-grid: #252d38;
+}
+
+[data-theme='light'] {
+  color-scheme: light;
+
+  --aeg-background: #f5f7fa;
+  --aeg-surface: #ffffff;
+  --aeg-surface-elevated: #ffffff;
+  --aeg-surface-hover: #f0f3f7;
+  --aeg-border: #dce1e8;
+  --aeg-border-subtle: #e8ecf1;
+  --aeg-fg: #151b24;
+  --aeg-fg-muted: #586374;
+  --aeg-fg-subtle: #7b8594;
+  --aeg-accent: #1f6feb;
+  --aeg-accent-hover: #1a5fd0;
+  --aeg-accent-fg: #ffffff;
+  --aeg-focus: #1f6feb;
+  --aeg-backdrop: rgb(21 27 36 / 0.32);
+
+  --aeg-success: #22c55e;
+  --aeg-success-fg: #15803d;
+  --aeg-success-tint: rgb(34 197 94 / 0.12);
+  --aeg-warning: #eaaa35;
+  --aeg-warning-fg: #a16207;
+  --aeg-warning-tint: rgb(234 170 53 / 0.16);
+  --aeg-danger: #ef4444;
+  --aeg-danger-fg: #b91c1c;
+  --aeg-danger-tint: rgb(239 68 68 / 0.1);
+  --aeg-info: #3984f7;
+  --aeg-info-fg: #1d5fc9;
+  --aeg-info-tint: rgb(57 132 247 / 0.1);
+  --aeg-neutral-tint: rgb(88 99 116 / 0.1);
+
+  --aeg-chart-allowed: #15803d;
+  --aeg-chart-redacted: #ca8a04;
+  --aeg-chart-blocked: #dc2626;
+  --aeg-chart-primary: #1f6feb;
+  --aeg-chart-grid: #e8ecf1;
+}
+
+@theme inline {
+  --font-sans: 'Inter Variable', ui-sans-serif, system-ui, sans-serif;
+  --font-mono: 'JetBrains Mono Variable', ui-monospace, 'Cascadia Code', Consolas, monospace;
+
+  --color-background: var(--aeg-background);
+  --color-surface: var(--aeg-surface);
+  --color-surface-elevated: var(--aeg-surface-elevated);
+  --color-surface-hover: var(--aeg-surface-hover);
+  --color-border: var(--aeg-border);
+  --color-border-subtle: var(--aeg-border-subtle);
+  --color-fg: var(--aeg-fg);
+  --color-fg-muted: var(--aeg-fg-muted);
+  --color-fg-subtle: var(--aeg-fg-subtle);
+  --color-accent: var(--aeg-accent);
+  --color-accent-hover: var(--aeg-accent-hover);
+  --color-accent-fg: var(--aeg-accent-fg);
+  --color-focus: var(--aeg-focus);
+
+  --color-success: var(--aeg-success);
+  --color-success-fg: var(--aeg-success-fg);
+  --color-success-tint: var(--aeg-success-tint);
+  --color-warning: var(--aeg-warning);
+  --color-warning-fg: var(--aeg-warning-fg);
+  --color-warning-tint: var(--aeg-warning-tint);
+  --color-danger: var(--aeg-danger);
+  --color-danger-fg: var(--aeg-danger-fg);
+  --color-danger-tint: var(--aeg-danger-tint);
+  --color-info: var(--aeg-info);
+  --color-info-fg: var(--aeg-info-fg);
+  --color-info-tint: var(--aeg-info-tint);
+  --color-neutral-tint: var(--aeg-neutral-tint);
+
+  /* Typography scale (DESIGN.md §3). */
+  --text-page-title: 24px;
+  --text-page-title--line-height: 32px;
+  --text-section-title: 18px;
+  --text-section-title--line-height: 26px;
+  --text-body: 14px;
+  --text-body--line-height: 20px;
+  --text-secondary: 13px;
+  --text-secondary--line-height: 18px;
+  --text-meta: 12px;
+  --text-meta--line-height: 16px;
+
+  --radius-control: 6px;
+  --radius-card: 8px;
+
+  /* Layout (DESIGN.md §4). */
+  --spacing-sidebar: 248px;
+  --spacing-sidebar-collapsed: 64px;
+  --spacing-topbar: 56px;
+}
+
+@layer base {
+  html,
+  body {
+    height: 100%;
+  }
+
+  body {
+    background-color: var(--aeg-background);
+    color: var(--aeg-fg);
+    font-family: var(--font-sans);
+    font-size: 14px;
+    line-height: 20px;
+    font-feature-settings: 'cv11', 'ss01';
+    -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
+  }
+
+  :focus-visible {
+    outline: 2px solid var(--aeg-focus);
+    outline-offset: 2px;
+  }
+
+  ::selection {
+    background: var(--aeg-info-tint);
+  }
+
+  /* Tabular numerals for metrics and timestamps (DESIGN.md §3). */
+  .num {
+    font-variant-numeric: tabular-nums;
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    *,
+    *::before,
+    *::after {
+      animation-duration: 0.01ms !important;
+      animation-iteration-count: 1 !important;
+      transition-duration: 0.01ms !important;
+      scroll-behavior: auto !important;
+    }
+  }
+}
+
+@layer components {
+  /* Form controls share one look; labels sit above inputs (DESIGN.md §6 Forms). */
+  .aeg-input {
+    @apply h-9 w-full rounded-control border border-border bg-background px-3 text-body text-fg placeholder:text-fg-subtle transition-colors duration-150 hover:border-fg-subtle focus-visible:border-accent focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus/40 disabled:cursor-not-allowed disabled:opacity-50;
+  }
+
+  textarea.aeg-input {
+    @apply h-auto py-2;
+  }
+
+  select.aeg-input {
+    @apply appearance-none bg-no-repeat pr-8;
+    background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='16' height='16' viewBox='0 0 24 24' fill='none' stroke='%23929eae' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E");
+    background-position: right 8px center;
+  }
+
+  .aeg-label {
+    @apply mb-1.5 block text-secondary font-medium text-fg;
+  }
+
+  .aeg-hint {
+    @apply mt-1.5 text-meta text-fg-muted;
+  }
+
+  .aeg-error-text {
+    @apply mt-1.5 text-meta text-danger-fg;
+  }
+
+  .aeg-link {
+    @apply rounded-sm text-accent underline-offset-2 hover:underline;
+  }
+
+  .aeg-mono {
+    @apply font-mono text-[12px] tracking-tight;
+  }
+
+  /* Data tables (DESIGN.md §6 Tables): compact rows, sticky header, no grid of cell borders. */
+  .aeg-table {
+    @apply w-full border-separate border-spacing-0 text-secondary;
+  }
+
+  .aeg-table thead th {
+    @apply sticky top-0 z-10 h-10 border-b border-border bg-surface px-4 text-left text-meta font-medium whitespace-nowrap text-fg-muted;
+  }
+
+  .aeg-table tbody td {
+    @apply h-11 border-b border-border-subtle px-4 align-middle whitespace-nowrap;
+  }
+
+  .aeg-table tbody tr:last-child td {
+    @apply border-b-0;
+  }
+
+  .aeg-table tbody tr.is-interactive {
+    @apply cursor-pointer transition-colors duration-150 hover:bg-surface-hover;
+  }
+
+  .aeg-table tbody tr.is-selected {
+    @apply bg-surface-hover;
+  }
+
+  /* CDK dialog panels: modal (centered) and drawer (right edge). */
+  .aeg-dialog-backdrop {
+    background: var(--aeg-backdrop);
+  }
+
+  .aeg-drawer-panel {
+    @apply h-full;
+    animation: aeg-drawer-in 200ms ease-out;
+  }
+
+  .aeg-modal-panel {
+    animation: aeg-fade-in 150ms ease-out;
+  }
+}
+
+@keyframes aeg-drawer-in {
+  from {
+    transform: translateX(24px);
+    opacity: 0;
+  }
+  to {
+    transform: none;
+    opacity: 1;
+  }
+}
+
+@keyframes aeg-fade-in {
+  from {
+    opacity: 0;
+    transform: translateY(4px);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
