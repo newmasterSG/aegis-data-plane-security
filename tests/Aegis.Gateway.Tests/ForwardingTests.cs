@@ -13,6 +13,8 @@ using Aegis.Contracts.Gateway;
 using Aegis.Contracts.Policy;
 using Aegis.Contracts.Security;
 using Aegis.Gateway.ProviderRouter;
+using Aegis.Gateway.Streaming;
+using Aegis.Providers.Bedrock;
 using Aegis.Security.Inspection;
 using Aegis.Security.SecretsDetection;
 using Microsoft.AspNetCore.Authentication;
@@ -22,6 +24,7 @@ using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Http.Features;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Options;
 
 namespace Aegis.Gateway.Tests;
@@ -32,8 +35,12 @@ public sealed class ForwardingTests : IAsyncLifetime
     private const string Prompt = """{"model":"chat-default","messages":[{"role":"user","content":"Hello"}]}""";
     private const string Secret = "ghp_aBcDeFgHiJkLmNoPqRsTuVwXyZ0123456789";
 
+    private const string BedrockModel = "arn:aws:bedrock:eu-central-1:123456789012:inference-profile/eu.anthropic.claude-sonnet-4-5-20250929-v1:0";
+    private static readonly AwsCredentials BedrockCredentials = new("AKIDTEST", "test-secret", "test-session");
+
     private readonly Upstream _ollama = new("ollama");
     private readonly Upstream _vllm = new("vllm");
+    private readonly Upstream _bedrock = new("bedrock", converse: true);
     private readonly FakeRouteStore _routes = new();
     private readonly FakePiiDetector _pii = new();
     private readonly FakeAuditSink _audit = new();
@@ -42,6 +49,8 @@ public sealed class ForwardingTests : IAsyncLifetime
     private readonly FakeEdition _fakeEdition = new();
     private IEdition? _edition; // the gateway's edition; _fakeEdition unless a test sets it before the first request
     private TimeSpan _timeout = TimeSpan.FromSeconds(30);
+    private TimeSpan _keepAliveDelay = new StreamKeepAliveOptions().Delay; // the production default unless a test sets it
+    private AwsCredentialSource _bedrockCredentials = _ => ValueTask.FromResult(BedrockCredentials);
     private WebApplication? _gateway;
 
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
@@ -50,8 +59,10 @@ public sealed class ForwardingTests : IAsyncLifetime
     {
         await _ollama.StartAsync();
         await _vllm.StartAsync();
+        await _bedrock.StartAsync();
         _routes.Routes["chat-default"] = new ModelRouteTarget("chat-default", "ollama", "llama3.2:1b");
         _routes.Routes["big"] = new ModelRouteTarget("big", "VLLM", "qwen"); // provider keys are case-insensitive
+        _routes.Routes["claude"] = new ModelRouteTarget("claude", "bedrock", BedrockModel);
     }
 
     public async ValueTask DisposeAsync()
@@ -63,6 +74,7 @@ public sealed class ForwardingTests : IAsyncLifetime
 
         await _ollama.DisposeAsync();
         await _vllm.DisposeAsync();
+        await _bedrock.DisposeAsync();
     }
 
     [Theory]
@@ -79,8 +91,72 @@ public sealed class ForwardingTests : IAsyncLifetime
 
         var (hit, idle) = provider == "ollama" ? (_ollama, _vllm) : (_vllm, _ollama);
         Assert.Empty(idle.Requests);
+        Assert.Empty(_bedrock.Requests);
         using var sent = JsonDocument.Parse(Assert.Single(hit.Requests).Body);
         Assert.Equal(providerModel, sent.RootElement.GetProperty("model").GetString());
+    }
+
+    [Fact]
+    public async Task Bedrock_gets_a_converse_request_signed_exactly_as_it_arrives()
+    {
+        var response = await PostAsync("""
+            {"model":"claude","temperature":0.3,"messages":[{"role":"system","content":"Be brief."},{"role":"user","content":"Mail alice@acme.com"}]}
+            """);
+
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        using var answer = JsonDocument.Parse(await response.Content.ReadAsStringAsync(Ct));
+        Assert.Equal("claude", answer.RootElement.GetProperty("model").GetString());
+        Assert.Equal("hi from bedrock", Content(answer));
+        Assert.Equal(7, answer.RootElement.GetProperty("usage").GetProperty("total_tokens").GetInt32());
+        Assert.Empty(_ollama.Requests);
+
+        var sent = Assert.Single(_bedrock.Requests);
+        Assert.Equal("/model/" + Uri.EscapeDataString(BedrockModel) + "/converse", sent.RawTarget);
+        Assert.Equal(
+            ["Accept", "Authorization", "Content-Length", "Content-Type", "Host", "x-amz-date", "x-amz-security-token"],
+            sent.Headers.Keys.Order(StringComparer.Ordinal));
+
+        using var body = JsonDocument.Parse(sent.Body);
+        Assert.Equal("Be brief.", body.RootElement.GetProperty("system")[0].GetProperty("text").GetString());
+        Assert.Equal(0.3, body.RootElement.GetProperty("inferenceConfig").GetProperty("temperature").GetDouble());
+        Assert.DoesNotContain("alice@acme.com", sent.Body); // pseudonymized before it left
+
+        // Re-sign what the provider received, with the same clock: a match proves that nothing between the signer and
+        // the socket (YARP, HttpClient) changed the path, host, content type or body after signing.
+        using var received = new HttpRequestMessage(HttpMethod.Post, $"http://{sent.Headers["Host"]}{sent.RawTarget}")
+        {
+            Content = new ByteArrayContent(Encoding.UTF8.GetBytes(sent.Body)),
+        };
+        received.Content.Headers.ContentType = MediaTypeHeaderValue.Parse(sent.Headers["Content-Type"]);
+        var signedAt = DateTimeOffset.ParseExact(sent.Headers["X-Amz-Date"], "yyyyMMdd'T'HHmmss'Z'",
+            System.Globalization.CultureInfo.InvariantCulture, System.Globalization.DateTimeStyles.AssumeUniversal);
+        AwsSigV4.Sign(received, Encoding.UTF8.GetBytes(sent.Body), BedrockCredentials, "eu-central-1", "bedrock", signedAt);
+
+        Assert.Equal(received.Headers.Authorization!.ToString(), sent.Headers["Authorization"]);
+        Assert.Contains("/eu-central-1/bedrock/aws4_request", sent.Headers["Authorization"]);
+    }
+
+    [Fact]
+    public async Task Bedrock_without_aws_credentials_is_502_and_nothing_is_sent()
+    {
+        _bedrockCredentials = _ => throw new InvalidOperationException("Unable to find credentials");
+
+        var response = await PostAsync(Prompt.Replace("chat-default", "claude"));
+
+        Assert.Equal(HttpStatusCode.BadGateway, response.StatusCode);
+        Assert.DoesNotContain("credentials", await response.Content.ReadAsStringAsync(Ct));
+        AssertNothingForwarded();
+    }
+
+    [Fact]
+    public async Task Secret_in_a_bedrock_answer_never_reaches_the_caller()
+    {
+        _bedrock.Answer = _ => "token " + Secret;
+
+        var response = await PostAsync(Prompt.Replace("chat-default", "claude"));
+
+        Assert.Equal(HttpStatusCode.Forbidden, response.StatusCode);
+        Assert.DoesNotContain(Secret, await response.Content.ReadAsStringAsync(Ct));
     }
 
     [Fact]
@@ -201,7 +277,7 @@ public sealed class ForwardingTests : IAsyncLifetime
     }
 
     [Theory]
-    [InlineData("bedrock")]
+    [InlineData("azure-openai")]
     [InlineData(ProviderClusters.UnroutedCluster)]
     public async Task Route_to_an_unknown_provider_is_503(string provider)
     {
@@ -269,6 +345,106 @@ public sealed class ForwardingTests : IAsyncLifetime
         var sse = await response.Content.ReadAsStringAsync(Ct);
         Assert.Contains("hi from ollama", sse);
         Assert.EndsWith("data: [DONE]\n\n", sse);
+        Assert.DoesNotContain("aegis-inspecting", sse); // a fast answer needs no keep-alive
+    }
+
+    [Fact]
+    public async Task Slow_streaming_answer_keeps_the_connection_alive_with_comments_only()
+    {
+        _keepAliveDelay = TimeSpan.Zero;
+        var release = new TaskCompletionSource();
+        _bedrock.BeforeAnswer = _ => release.Task;
+        var client = await ClientAsync();
+        using var request = new HttpRequestMessage(HttpMethod.Post, "/v1/chat/completions") { Content = Json(StreamPrompt("claude")) };
+
+        // Headers and comments arrive while the provider has not answered at all.
+        using var response = await client.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, Ct);
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        Assert.Equal("text/event-stream", response.Content.Headers.ContentType!.MediaType);
+        Assert.True(response.Headers.Contains("x-aegis-request-id"));
+        using var reader = new StreamReader(await response.Content.ReadAsStreamAsync(Ct));
+        Assert.Equal(": aegis-inspecting", await reader.ReadLineAsync(Ct));
+        Assert.Equal("", await reader.ReadLineAsync(Ct));
+
+        release.SetResult();
+        var rest = await reader.ReadToEndAsync(Ct);
+
+        var events = rest.Split("\n\n", StringSplitOptions.RemoveEmptyEntries);
+        Assert.All(events, e => Assert.True(e.StartsWith(": aegis-inspecting") || e.StartsWith("data: "), e));
+        Assert.Contains("hi from bedrock", rest);
+        Assert.EndsWith("data: [DONE]\n\n", rest);
+        Assert.Equal(AuditOutcome.Allowed, Assert.Single(_audit.Records).Outcome);
+    }
+
+    [Fact]
+    public async Task Answer_blocked_after_the_keep_alive_started_is_an_error_event_without_the_text()
+    {
+        _keepAliveDelay = TimeSpan.Zero;
+        _ollama.BeforeAnswer = _ => Task.Delay(200);
+        _ollama.Answer = _ => "token " + Secret;
+
+        var response = await PostAsync(StreamPrompt("chat-default"));
+
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode); // committed before the verdict
+        var sse = await response.Content.ReadAsStringAsync(Ct);
+        Assert.StartsWith(": aegis-inspecting\n\n", sse);
+        Assert.Contains("\"code\":\"aegis_response_blocked\"", sse);
+        Assert.DoesNotContain(Secret, sse);
+        Assert.DoesNotContain("token", sse);
+        Assert.DoesNotContain("[DONE]", sse); // an incomplete stream, as OpenAI SDKs expect for errors
+        Assert.False(response.Headers.Contains("x-aegis-response-action"));
+        var audit = Assert.Single(_audit.Records);
+        Assert.Equal(AuditOutcome.Blocked, audit.Outcome);
+        Assert.Equal(403, audit.StatusCode);
+    }
+
+    [Fact]
+    public async Task Provider_failure_after_the_keep_alive_started_is_an_error_event_without_its_details()
+    {
+        _keepAliveDelay = TimeSpan.Zero;
+        _ollama.BeforeAnswer = async http =>
+        {
+            await Task.Delay(200);
+            http.Response.StatusCode = 500;
+            http.Response.Headers["x-leak"] = Secret;
+            await http.Response.WriteAsync("internal " + Secret);
+        };
+
+        var response = await PostAsync(StreamPrompt("chat-default"));
+
+        var sse = await response.Content.ReadAsStringAsync(Ct);
+        Assert.Contains("\"code\":\"provider_error\"", sse);
+        Assert.DoesNotContain(Secret, sse);
+        Assert.False(response.Headers.Contains("x-leak"));
+        Assert.Equal(AuditOutcome.Error, Assert.Single(_audit.Records).Outcome);
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task Keep_alive_never_starts_before_the_prompt_is_allowed(bool stream)
+    {
+        _keepAliveDelay = TimeSpan.Zero;
+        var prompt = Prompt.Replace("Hello", "use " + Secret);
+
+        var response = await PostAsync(stream ? prompt.Replace("{\"model\"", "{\"stream\":true,\"model\"") : prompt);
+
+        Assert.Equal(HttpStatusCode.Forbidden, response.StatusCode);
+        Assert.DoesNotContain("aegis-inspecting", await response.Content.ReadAsStringAsync(Ct));
+        AssertNothingForwarded();
+    }
+
+    [Fact]
+    public async Task Non_streaming_requests_get_no_keep_alive_and_keep_their_status_codes()
+    {
+        _keepAliveDelay = TimeSpan.Zero;
+        _ollama.BeforeAnswer = _ => Task.Delay(200);
+        _ollama.Answer = _ => "token " + Secret;
+
+        var response = await PostAsync(Prompt);
+
+        Assert.Equal(HttpStatusCode.Forbidden, response.StatusCode);
+        Assert.Equal("application/json", response.Content.Headers.ContentType!.MediaType);
     }
 
     [Theory]
@@ -460,10 +636,14 @@ public sealed class ForwardingTests : IAsyncLifetime
     {
         Assert.Empty(_ollama.Requests);
         Assert.Empty(_vllm.Requests);
+        Assert.Empty(_bedrock.Requests);
     }
 
     private static string? Content(JsonDocument body) =>
         body.RootElement.GetProperty("choices")[0].GetProperty("message").GetProperty("content").GetString();
+
+    private static string StreamPrompt(string alias) =>
+        $$"""{"stream":true,"model":"{{alias}}","messages":[{"role":"user","content":"Hello"}]}""";
 
     private static StringContent Json(string json) => new(json, Encoding.UTF8, "application/json");
 
@@ -487,7 +667,23 @@ public sealed class ForwardingTests : IAsyncLifetime
             builder.Services.AddSingleton(_edition ?? _fakeEdition);
             builder.Services.AddSingleton(new ProviderEndpoint { Name = "ollama", BaseAddress = new Uri(_ollama.BaseUrl + "/"), RequestTimeout = _timeout });
             builder.Services.AddSingleton(new ProviderEndpoint { Name = "vllm", BaseAddress = new Uri(_vllm.BaseUrl + "/llm/"), RequestTimeout = _timeout, BearerToken = "vllm-key" });
+            builder.Services.AddSingleton(new ProviderEndpoint
+            {
+                Name = "bedrock",
+                BaseAddress = new Uri(_bedrock.BaseUrl + "/"),
+                RequestTimeout = _timeout,
+                Protocol = new BedrockConverseProtocol(
+                    new BedrockOptions { Region = "eu-central-1" },
+                    ct => _bedrockCredentials(ct),
+                    TimeProvider.System,
+                    NullLogger<BedrockConverseProtocol>.Instance),
+            });
             builder.Services.AddAegisGateway();
+            builder.Services.Configure<StreamKeepAliveOptions>(o =>
+            {
+                o.Delay = _keepAliveDelay;
+                o.Interval = TimeSpan.FromMilliseconds(50);
+            });
             builder.Services.AddAuthentication("test").AddScheme<AuthenticationSchemeOptions, TestAuthHandler>("test", null);
             builder.Services.AddAuthorization();
 
@@ -521,10 +717,12 @@ public sealed class ForwardingTests : IAsyncLifetime
             Task.FromResult((Caller, Caller is null ? "no tenant" : null));
     }
 
-    private sealed record UpstreamRequest(string PathAndQuery, Dictionary<string, string> Headers, string Body);
+    /// <param name="RawTarget">The request target exactly as it came over the wire, escapes intact.</param>
+    private sealed record UpstreamRequest(string PathAndQuery, string RawTarget, Dictionary<string, string> Headers, string Body);
 
     /// <summary>A model server on a real port that records every request it gets.</summary>
-    private sealed class Upstream(string name) : IAsyncDisposable
+    /// <param name="converse">Answer as Bedrock's Converse API rather than OpenAI Chat Completions.</param>
+    private sealed class Upstream(string name, bool converse = false) : IAsyncDisposable
     {
         private WebApplication? _app;
 
@@ -547,6 +745,7 @@ public sealed class ForwardingTests : IAsyncLifetime
             {
                 var body = await new StreamReader(http.Request.Body).ReadToEndAsync();
                 Requests.Enqueue(new UpstreamRequest(http.Request.Path + http.Request.QueryString.Value,
+                    http.Features.Get<IHttpRequestFeature>()!.RawTarget,
                     http.Request.Headers.ToDictionary(h => h.Key, h => h.Value.ToString(), StringComparer.OrdinalIgnoreCase), body));
 
                 if (BeforeAnswer is not null)
@@ -556,6 +755,17 @@ public sealed class ForwardingTests : IAsyncLifetime
                     {
                         return;
                     }
+                }
+
+                if (converse)
+                {
+                    await http.Response.WriteAsJsonAsync(new
+                    {
+                        output = new { message = new { role = "assistant", content = new[] { new { text = Answer(body) } } } },
+                        stopReason = "end_turn",
+                        usage = new { inputTokens = 3, outputTokens = 4, totalTokens = 7 },
+                    });
+                    return;
                 }
 
                 await http.Response.WriteAsJsonAsync(new

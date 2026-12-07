@@ -5,4 +5,5 @@ public static class ProviderNames
 {
     public const string Ollama = "ollama";
     public const string Vllm = "vllm";
+    public const string Bedrock = "bedrock";
 }

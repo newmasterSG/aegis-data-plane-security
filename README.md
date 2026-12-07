@@ -13,7 +13,7 @@ For every request, Aegis decides:
 ## Data plane
 
 ```
-client ─► API key ─► inspect prompt ─► OPA ─► block │ pseudonymize │ allow ─► YARP ─► model (Ollama / vLLM)
+client ─► API key ─► inspect prompt ─► OPA ─► block │ pseudonymize │ allow ─► YARP ─► model (Ollama / vLLM / Bedrock)
                      (Presidio + secrets)                                          │
 client ◄── restore pseudonyms ◄── block │ redact │ allow ◄── OPA ◄── inspect answer ◄┘
                                           └──────────► audit_events (types + counts, never content)
@@ -29,8 +29,8 @@ with the Aegis guard as its first step (`Aegis.Gateway/ProviderRouter`):
 
 1. **Guard.** Identify the caller, resolve the model route, inspect the prompt, ask OPA. If anything fails, the proxy steps never run.
 2. **Route.** Each enabled provider is a YARP cluster. The request is assigned to the cluster that `model_routes.provider` names.
-3. **Forward.** Only a newly built body, the content headers and the provider's own credential go out. Client headers, cookies, query string and trace/baggage headers do not.
-4. **Hold.** The answer is captured, not streamed through. It is inspected and judged before the caller sees any of it. Provider headers and status text are dropped.
+3. **Forward.** Only a newly built body, the content headers and the provider's own credential go out. Client headers, cookies, query string and trace/baggage headers do not. Each provider's protocol builds the body and path (OpenAI Chat Completions, or the Bedrock Converse API) and adds the credential last, so a SigV4 signature covers exactly what is sent.
+4. **Hold.** The answer is captured, not streamed through. It is inspected and judged before the caller sees any of it. YARP writes to a throwaway response, so the provider's status line and headers never reach the caller.
 
 Forwarding fails closed. The public route points at a cluster with no destinations until the guard assigns a real
 one, and the transforms refuse any request that did not come through the pipeline.
@@ -55,6 +55,11 @@ the type, count and score of each finding), never the text itself.
 
 - **Presidio or OPA unreachable:** `503 guardrail_unavailable`. Nothing is sent to the model, and nothing comes back from it.
 - **Response inspection:** this needs the whole answer, so with `stream: true` Aegis buffers, inspects, and then streams the vetted text. Time to first token therefore equals the full generation time.
+- **Keep-alive while inspecting:** so that load balancers and proxies do not close a silent connection (AWS ALB and nginx close after 60 s by default), a `stream: true` request whose answer is not ready 10 s after it went to the model gets SSE comment lines (`: aegis-inspecting`) every 10 s. Comments carry no model text.
+  - **Status codes:** once the first comment has gone out, the status is already 200. A blocked answer or a provider failure after that arrives as an OpenAI-style `data: {"error": {...}}` event with no `[DONE]` after it. OpenAI SDKs raise this as an error.
+  - **Headers:** the `x-aegis-*-action` headers are missing on such a stream. The audit record still has the decision and the status Aegis would have returned.
+  - **Unaffected:** prompt blocks always keep their 403, because the keep-alive only starts after the prompt was allowed and sent. Non-streaming requests never get comments.
+  - **Settings:** `Aegis:Gateway:StreamKeepAlive` (`Enabled`, `Delay`, `Interval`). Set `Enabled=false` for strict status codes on streams, and raise your proxy's idle timeout instead.
 
 **Detectors:**
 
@@ -152,7 +157,7 @@ is counted.
 | `Aegis.Gateway` | `ChatCompletionPipeline`, YARP provider forwarding, OpenAI wire format, SSE |
 | `Aegis.Security` | Presidio client, secret detector, merging, pseudonym vault, redactor, API-key codec |
 | `Aegis.Policy` | OPA client (`IPolicyEngine`), policy versioning, sync and version guard |
-| `Aegis.Providers` | Provider endpoints the gateway forwards to (Ollama, vLLM), wire codec, provider health |
+| `Aegis.Providers` | Provider endpoints the gateway forwards to (Ollama, vLLM, Amazon Bedrock), wire protocols, SigV4, provider health |
 | `Aegis.Audit` | Prompt fingerprinting |
 | `ee/src/Aegis.Enterprise` | Enterprise module: makes the license decide the edition, license admin API |
 | `ee/src/Aegis.Licensing` | License verification, renewal and feature checks |
@@ -178,7 +183,7 @@ Stripe ─► license server ── signed token (ES256) ──► Aegis: verify
 | Gateway requests | Unlimited | Unlimited | Unlimited |
 | PII detection and redaction, secret blocking, allow / block / edit, audit | ✓ | ✓ | ✓ |
 | Callers | API keys | + people through Keycloak (`team_management`) | same |
-| Providers | Ollama, OpenAI (planned) | + vLLM (`more_providers`) | same |
+| Providers | Ollama, OpenAI (planned) | + vLLM, Amazon Bedrock (`more_providers`) | same |
 | Policies | The bundled policy | + your own OPA policies (`advanced_policies`) | same |
 | Administrators creating API keys | 1 | Many (`multiple_administrators`) | same |
 | Tenants that can get API keys | 1 | 1 | Many (`multi_tenant`) |
@@ -230,7 +235,7 @@ keys first, then switch the server to the new one.
 ## Secrets from your own vault
 
 Aegis can read its secrets from your Azure Key Vault or AWS account instead of environment variables. This works in
-every edition. Typical secrets are the database connection string, the license key, the OPA token and the vLLM API key.
+every edition. Typical secrets are the database connection string, the license key, the OPA token, the vLLM API key and the Bedrock API key.
 
 Aegis never stores cloud credentials. It uses the identity it runs as: a managed identity or workload identity on
 Azure, or the IAM role of the instance, task or pod on AWS. You grant that identity read access. Only the vault's
@@ -340,7 +345,52 @@ Response headers `x-aegis-request-action` and `x-aegis-response-action` show wha
 **Optional services:**
 
 - **vLLM** needs an NVIDIA GPU: run `docker compose --profile gpu up -d vllm`, then set `Aegis__Providers__Vllm__Enabled=true`.
+- **Amazon Bedrock**: see [Amazon Bedrock](#amazon-bedrock).
 - **Presidio** can be switched off for development with `Aegis__Security__Presidio__Enabled=false`. Only the secret detector runs then.
+
+## Amazon Bedrock
+
+Aegis talks to Bedrock through the [Converse API](https://docs.aws.amazon.com/bedrock/latest/APIReference/API_runtime_Converse.html),
+so one route works for every text model Bedrock serves: Anthropic Claude, Amazon Nova, Meta Llama, Mistral and others.
+Prompts are inspected, pseudonymized and judged before they leave, as with every provider. Bedrock needs the
+`more_providers` license feature.
+
+| Setting (`Aegis:Providers:Bedrock:`) | Meaning |
+|---|---|
+| `Enabled` | `false` by default. |
+| `Region` | Required, e.g. `eu-central-1`. There is no fallback to `AWS_REGION`, because the region decides where prompts are processed. Cross-region inference profiles (`eu.…`, `us.…`) may still move a request within their geography. |
+| `BaseUrl` | Optional runtime endpoint, e.g. a VPC interface endpoint or a FIPS endpoint. Default: `https://bedrock-runtime.{Region}.amazonaws.com`. |
+| `ControlPlaneUrl` | Optional control-plane endpoint for health and model listing. Default: `https://bedrock.{Region}.amazonaws.com`. |
+| `ApiKey` | Optional [Bedrock API key](https://docs.aws.amazon.com/bedrock/latest/userguide/api-keys.html), sent as a bearer token. Keep it in user-secrets or a vault. |
+| `Profile` | Optional named AWS profile. Do not set it together with `ApiKey`. |
+| `RequestTimeout` | Default `00:05:00`. |
+
+**Credentials.** Without `ApiKey`, every request is signed with SigV4. The credentials come from the AWS SDK: from
+`Profile` if it is set, otherwise from the default chain (environment variables, IRSA / web identity, ECS task role,
+EC2 instance profile, SSO). Aegis stores no AWS credentials. Prefer an IAM role in production, because it rotates on
+its own. The role needs:
+
+- `bedrock:InvokeModel` on the models and inference profiles that routes use. Converse is authorized as InvokeModel.
+- `bedrock:ListFoundationModels`, for `/health`. A failing check marks Bedrock Degraded and does not affect other providers.
+
+**Routes.** `provider_model` is a model ID, an inference profile ID or an ARN:
+
+```sql
+INSERT INTO model_routes (id, alias, provider, provider_model, is_enabled)
+VALUES (gen_random_uuid(), 'claude', 'bedrock', 'eu.anthropic.claude-sonnet-4-5-20250929-v1:0', true);
+```
+
+```bash
+Aegis__Providers__Bedrock__Enabled=true
+Aegis__Providers__Bedrock__Region=eu-central-1
+```
+
+**Mapping.** System messages become Converse `system` blocks. Consecutive messages from the same role are merged,
+because Converse requires turns to alternate. `max_tokens`, `temperature`, `top_p` and `stop` map to
+`inferenceConfig`. Only text comes back: reasoning blocks are dropped. Stop reasons are translated: `end_turn` →
+`stop`, `max_tokens` → `length`, `guardrail_intervened` → `content_filter`. Bedrock error bodies are never logged or
+returned, because they can quote the prompt. Only the AWS error type is logged (e.g. `AccessDeniedException`,
+`ThrottlingException`).
 
 ## Tests
 

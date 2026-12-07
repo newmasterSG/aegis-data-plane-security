@@ -15,6 +15,15 @@ public sealed class ProviderEndpoint
     /// <summary>How long the provider may stay silent before the request times out.</summary>
     public required TimeSpan RequestTimeout { get; init; }
 
-    /// <summary>The provider's own credential. Never the caller's Aegis key or access token.</summary>
+    /// <summary>
+    /// The provider's own credential. Never the caller's Aegis key or access token. Only used when
+    /// <see cref="Protocol"/> is <c>null</c>.
+    /// </summary>
     public string? BearerToken { get; init; }
+
+    /// <summary>
+    /// The provider's wire protocol and authentication. <c>null</c>: the OpenAI Chat Completions API
+    /// (<c>v1/chat/completions</c>), authenticated with <see cref="BearerToken"/> when one is set.
+    /// </summary>
+    public IProviderProtocol? Protocol { get; init; }
 }

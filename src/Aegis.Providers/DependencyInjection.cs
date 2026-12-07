@@ -1,9 +1,12 @@
 using Aegis.Contracts.Abstractions;
+using Aegis.Providers.Bedrock;
 using Aegis.Providers.Ollama;
 using Aegis.Providers.Vllm;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.Extensions.Diagnostics.HealthChecks;
+using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
 
 namespace Aegis.Providers;
@@ -11,7 +14,7 @@ namespace Aegis.Providers;
 public static class DependencyInjection
 {
     /// <summary>
-    /// Registers the local model providers enabled in configuration (<c>Aegis:Providers:*</c>):
+    /// Registers the model providers enabled in configuration (<c>Aegis:Providers:*</c>: Ollama, vLLM, Bedrock):
     /// <see cref="IChatModelProviderResolver"/> for health and model listing, and one <see cref="ProviderEndpoint"/>
     /// each for the gateway to forward chat completions to.
     /// </summary>
@@ -74,6 +77,44 @@ public static class DependencyInjection
                     BaseAddress = ToBaseAddress(options.BaseUrl),
                     RequestTimeout = options.RequestTimeout,
                     BearerToken = string.IsNullOrWhiteSpace(options.ApiKey) ? null : options.ApiKey,
+                };
+            });
+        }
+
+        if (IsEnabled(configuration, BedrockOptions.SectionName, defaultValue: false))
+        {
+            services.AddOptions<BedrockOptions>()
+                .Bind(configuration.GetSection(BedrockOptions.SectionName))
+                .ValidateDataAnnotations()
+                .Validate(o => string.IsNullOrWhiteSpace(o.ApiKey) || string.IsNullOrWhiteSpace(o.Profile),
+                    $"{BedrockOptions.SectionName}: set ApiKey or Profile, not both.")
+                .ValidateOnStart();
+
+            services.TryAddSingleton(TimeProvider.System);
+            services.TryAddSingleton(sp =>
+                BedrockConverseProtocol.FromAwsSdk(sp.GetRequiredService<IOptions<BedrockOptions>>().Value.Profile));
+            services.AddSingleton(sp => new BedrockConverseProtocol(
+                sp.GetRequiredService<IOptions<BedrockOptions>>().Value,
+                sp.GetRequiredService<AwsCredentialSource>(),
+                sp.GetRequiredService<TimeProvider>(),
+                sp.GetRequiredService<ILogger<BedrockConverseProtocol>>()));
+
+            services.AddHttpClient<BedrockChatProvider>((sp, client) =>
+            {
+                client.Timeout = sp.GetRequiredService<IOptions<BedrockOptions>>().Value.RequestTimeout;
+                client.MaxResponseContentBufferSize = BedrockChatProvider.MaxResponseBytes;
+            });
+
+            AddProvider<BedrockChatProvider>(services, ProviderNames.Bedrock);
+            services.AddSingleton(sp =>
+            {
+                var options = sp.GetRequiredService<IOptions<BedrockOptions>>().Value;
+                return new ProviderEndpoint
+                {
+                    Name = ProviderNames.Bedrock,
+                    BaseAddress = options.RuntimeAddress,
+                    RequestTimeout = options.RequestTimeout,
+                    Protocol = sp.GetRequiredService<BedrockConverseProtocol>(),
                 };
             });
         }

@@ -1,6 +1,7 @@
 using Aegis.Contracts.Editions;
 using Aegis.Gateway.ProviderRouter;
 using Aegis.Gateway.RequestPipeline;
+using Aegis.Gateway.Streaming;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Routing;
 using Microsoft.Extensions.DependencyInjection;
@@ -26,6 +27,12 @@ public static class DependencyInjection
         services.TryAddScoped<CommunityEdition>();
         services.TryAddScoped<IEdition>(sp => sp.GetRequiredService<CommunityEdition>());
         services.AddScoped<ChatCompletionPipeline>();
+
+        services.AddOptions<StreamKeepAliveOptions>()
+            .BindConfiguration(StreamKeepAliveOptions.SectionName)
+            .Validate(o => o.Delay >= TimeSpan.Zero && o.Interval > TimeSpan.Zero,
+                $"{StreamKeepAliveOptions.SectionName}: Delay must not be negative and Interval must be positive.")
+            .ValidateOnStart();
 
         services.AddSingleton<ProviderClusters>();
         services.AddSingleton<IProxyConfigProvider>(sp => sp.GetRequiredService<ProviderClusters>().ToProxyConfig());

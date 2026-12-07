@@ -12,7 +12,8 @@ namespace Aegis.Gateway.Streaming;
 /// <remarks>
 /// Response inspection needs the whole answer before anything reaches the caller: a secret or PII value split
 /// across two tokens could otherwise slip out before it is recognisable. So the gateway buffers, inspects, and only
-/// then streams the vetted text. Time-to-first-token therefore equals full generation time.
+/// then streams the vetted text. Time-to-first-token therefore equals full generation time; meanwhile
+/// <see cref="SseKeepAlive"/> keeps the connection from looking idle.
 /// </remarks>
 public static class SseWriter
 {
@@ -53,6 +54,17 @@ public static class SseWriter
 
         ChatCompletionChunkDto Chunk(DeltaDto delta, string? finishReason) =>
             new(id, "chat.completion.chunk", created, response.Model, [new ChunkChoiceDto(0, delta, finishReason)], null);
+    }
+
+    /// <summary>
+    /// An OpenAI-style mid-stream error (<c>data: {"error":{...}}</c>), without <c>[DONE]</c>: the stream did not
+    /// complete. Carries the same envelope a non-streaming caller would get, never model text.
+    /// </summary>
+    public static async Task WriteErrorAsync(Stream body, ErrorEnvelopeDto error, CancellationToken cancellationToken)
+    {
+        var json = JsonSerializer.Serialize(error, GatewayJsonContext.Default.ErrorEnvelopeDto);
+        await body.WriteAsync(Encoding.UTF8.GetBytes($"data: {json}\n\n"), cancellationToken).ConfigureAwait(false);
+        await body.FlushAsync(cancellationToken).ConfigureAwait(false);
     }
 
     private static async Task WriteChunkAsync(Stream body, ChatCompletionChunkDto chunk, CancellationToken cancellationToken)

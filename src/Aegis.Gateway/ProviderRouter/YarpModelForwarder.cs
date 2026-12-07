@@ -1,6 +1,7 @@
 using System.Net;
 using Aegis.Contracts.Abstractions;
 using Aegis.Contracts.Models.Chat;
+using Aegis.Gateway.Streaming;
 using Aegis.Providers.OpenAiCompatible;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Http.Features;
@@ -13,11 +14,13 @@ namespace Aegis.Gateway.ProviderRouter;
 /// Runs the rest of the YARP pipeline (destination selection, forwarding) for one request, against the cluster of the
 /// provider that the model route names.
 /// </summary>
+/// <param name="keepAlive">Armed once a vetted request goes out; <c>null</c> for non-streaming requests.</param>
 internal sealed class YarpModelForwarder(
     HttpContext http,
     RequestDelegate next,
     ProviderClusters providers,
-    IProxyStateLookup proxyState) : IModelForwarder
+    IProxyStateLookup proxyState,
+    SseKeepAlive? keepAlive = null) : IModelForwarder
 {
     public bool CanForward(string provider) => providers.TryGet(provider, out _);
 
@@ -28,32 +31,43 @@ internal sealed class YarpModelForwarder(
             throw new ProviderException(provider, $"No cluster for provider '{provider}'.");
         }
 
-        var exchange = new ForwardExchange(endpoint, OpenAiChatCodec.SerializeRequest(request));
+        var protocol = OpenAiChatProtocol.For(endpoint);
+        var exchange = new ForwardExchange(endpoint, protocol, protocol.GetChatPath(request), protocol.SerializeRequest(request));
         http.Features.Set(exchange);
         ReplaceRequestBody(exchange.RequestBody);
 
-        http.ReassignProxyRequest(cluster);
-        await next(http).ConfigureAwait(false);
+        // From here the prompt has been allowed: a slow answer may start the keep-alive on the real response.
+        keepAlive?.Arm();
 
-        if (http.Response.HasStarted)
+        // YARP writes the provider's status line (with its free-text reason phrase) and its own error statuses to the
+        // response. Give it a throwaway one, so none of that reaches the caller, who only ever gets Aegis' answer.
+        var response = http.Features.Get<IHttpResponseFeature>();
+        var body = http.Features.Get<IHttpResponseBodyFeature>();
+        var sandbox = new ResponseSandbox();
+        http.Features.Set<IHttpResponseFeature>(sandbox);
+        http.Features.Set<IHttpResponseBodyFeature>(sandbox);
+        try
         {
-            // Cannot happen while the transforms suppress the body. If it ever does, cut the connection rather than
-            // let uninspected output through.
-            http.Abort();
-            throw new InvalidOperationException("The proxy wrote to the client before the answer was inspected.");
+            http.ReassignProxyRequest(cluster);
+            await next(http).ConfigureAwait(false);
+        }
+        finally
+        {
+            http.Features.Set(response);
+            http.Features.Set(body);
         }
 
-        // YARP copies the provider's status line, including its free-text reason phrase. The caller gets ours.
-        http.Response.StatusCode = StatusCodes.Status200OK;
-        if (http.Features.Get<IHttpResponseFeature>() is { } response)
+        if (sandbox.HasStarted)
         {
-            response.ReasonPhrase = null;
+            // Cannot happen while the transforms suppress the body, and it would only have reached the sandbox. Fail
+            // anyway: the proxy is not behaving as this code assumes.
+            throw new InvalidOperationException("The proxy tried to write the provider's answer to the client.");
         }
 
         cancellationToken.ThrowIfCancellationRequested();
         ThrowOnFailure(endpoint, exchange);
 
-        return OpenAiChatCodec.DeserializeResponse(endpoint.Name, exchange.ResponseBody, request.Model);
+        return protocol.DeserializeResponse(endpoint.Name, exchange.ResponseBody, request.Model);
     }
 
     private void ReplaceRequestBody(byte[] body)

@@ -5,6 +5,8 @@ using Aegis.Gateway.OpenAi;
 using Aegis.Gateway.RequestPipeline;
 using Aegis.Gateway.Streaming;
 using Microsoft.AspNetCore.Http;
+using Microsoft.AspNetCore.Http.Features;
+using Microsoft.Extensions.Options;
 using Yarp.ReverseProxy;
 
 namespace Aegis.Gateway.ProviderRouter;
@@ -23,7 +25,8 @@ internal sealed class ChatCompletionsMiddleware(RequestDelegate next)
         ProviderClusters providers,
         IProxyStateLookup proxyState,
         IEdition edition,
-        TimeProvider time)
+        TimeProvider time,
+        IOptions<StreamKeepAliveOptions> keepAliveSettings)
     {
         var requestId = http.TraceIdentifier;
 
@@ -70,8 +73,32 @@ internal sealed class ChatCompletionsMiddleware(RequestDelegate next)
             return;
         }
 
-        var forwarder = new YarpModelForwarder(http, next, providers, proxyState);
-        var result = await pipeline.ExecuteAsync(caller, request, requestId, forwarder, http.RequestAborted);
+        var keepAliveOptions = keepAliveSettings.Value;
+        var keepAlive = dto!.Stream && keepAliveOptions.Enabled
+            ? new SseKeepAlive(http.Features.Get<IHttpResponseFeature>()!, http.Features.Get<IHttpResponseBodyFeature>()!,
+                keepAliveOptions, time, http.RequestAborted)
+            : null;
+
+        var forwarder = new YarpModelForwarder(http, next, providers, proxyState, keepAlive);
+        GatewayResult result;
+        try
+        {
+            result = await pipeline.ExecuteAsync(caller, request, requestId, forwarder, http.RequestAborted);
+        }
+        finally
+        {
+            if (keepAlive is not null)
+            {
+                await keepAlive.StopAsync();
+            }
+        }
+
+        if (keepAlive is { Committed: true })
+        {
+            // Status and headers are on the wire already. The verdict, whatever it is, can only be an event now.
+            await FinishCommittedStreamAsync(http, result, time);
+            return;
+        }
 
         if (result.RequestAction is { } requestAction)
         {
@@ -92,7 +119,7 @@ internal sealed class ChatCompletionsMiddleware(RequestDelegate next)
         var id = "chatcmpl-" + Guid.CreateVersion7().ToString("N");
         var created = time.GetUtcNow().ToUnixTimeSeconds();
 
-        if (dto!.Stream)
+        if (dto.Stream)
         {
             http.Response.ContentType = "text/event-stream";
             http.Response.Headers.CacheControl = "no-cache";
@@ -104,6 +131,26 @@ internal sealed class ChatCompletionsMiddleware(RequestDelegate next)
             OpenAiMapper.ToCompletion(id, created, result.Response!),
             GatewayJsonContext.Default.ChatCompletionDto,
             cancellationToken: http.RequestAborted);
+    }
+
+    /// <summary>
+    /// Ends a stream the keep-alive already committed as 200. A vetted answer streams as usual. A refusal or failure
+    /// becomes an OpenAI-style <c>error</c> event with no <c>[DONE]</c> after it, which OpenAI SDKs raise as an error.
+    /// The <c>x-aegis-*-action</c> headers cannot be added any more; the audit record has the decision.
+    /// </summary>
+    private static async Task FinishCommittedStreamAsync(HttpContext http, GatewayResult result, TimeProvider time)
+    {
+        if (result.IsSuccess)
+        {
+            var id = "chatcmpl-" + Guid.CreateVersion7().ToString("N");
+            await SseWriter.WriteAsync(http.Response.Body, id, time.GetUtcNow().ToUnixTimeSeconds(), result.Response!, http.RequestAborted);
+            return;
+        }
+
+        await SseWriter.WriteErrorAsync(
+            http.Response.Body,
+            new ErrorEnvelopeDto(new ErrorDto(result.ErrorMessage!, result.ErrorType!, result.ErrorCode)),
+            http.RequestAborted);
     }
 
     private static Task WriteErrorAsync(HttpContext http, int status, string type, string? code, string message)

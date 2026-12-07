@@ -1,5 +1,4 @@
 using System.Net.Http.Headers;
-using Aegis.Providers.OpenAiCompatible;
 using Microsoft.AspNetCore.Http;
 using Yarp.ReverseProxy.Forwarder;
 using Yarp.ReverseProxy.Transforms;
@@ -26,25 +25,24 @@ internal static class ForwardTransforms
         builder.AddResponseTransform(CaptureResponseAsync);
     }
 
-    private static ValueTask BuildRequest(RequestTransformContext context)
+    private static async ValueTask BuildRequest(RequestTransformContext context)
     {
         // Fail closed: no exchange means the request did not come through the pipeline.
         var exchange = context.HttpContext.Features.Get<ForwardExchange>()
             ?? throw new InvalidOperationException("Refusing to forward a request that has not been vetted by the Aegis pipeline.");
 
+        // Not RequestUtilities.MakeDestinationAddress: its PathString would escape the '%' of an already escaped path
+        // (a Bedrock model ARN) a second time. The protocol's path is final, and there is no query string.
         var request = context.ProxyRequest;
-        request.RequestUri = RequestUtilities.MakeDestinationAddress(
-            context.DestinationPrefix, "/" + OpenAiChatCodec.ChatCompletionsPath, QueryString.Empty);
+        var prefix = context.DestinationPrefix;
+        request.RequestUri = new Uri((prefix.EndsWith('/') ? prefix : prefix + "/") + exchange.Path, UriKind.Absolute);
 
         request.Content!.Headers.ContentType = new MediaTypeHeaderValue("application/json", "utf-8");
         request.Content.Headers.ContentLength = exchange.RequestBody.Length;
         request.Headers.Accept.Add(new MediaTypeWithQualityHeaderValue("application/json"));
-        if (exchange.Endpoint.BearerToken is { } token)
-        {
-            request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", token);
-        }
 
-        return ValueTask.CompletedTask;
+        // Last: a signature (SigV4) covers the URI, content headers and body set above.
+        await exchange.Protocol.AuthenticateAsync(request, exchange.RequestBody, context.CancellationToken).ConfigureAwait(false);
     }
 
     private static async ValueTask CaptureResponseAsync(ResponseTransformContext context)

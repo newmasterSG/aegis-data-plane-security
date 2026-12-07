@@ -8,9 +8,12 @@
 
   <ItemGroup>
     <InternalsVisibleTo Include="Aegis.Providers.Tests" />
+    <InternalsVisibleTo Include="Aegis.Gateway.Tests" />
   </ItemGroup>
 
   <ItemGroup>
+    <!-- Bedrock: AWS credential chain only (profiles, IRSA, ECS/EC2 roles, SSO). Requests are signed in Aegis.Providers/Bedrock. -->
+    <PackageReference Include="AWSSDK.Core" Version="4.0.3.17" />
     <PackageReference Include="Microsoft.Extensions.Diagnostics.HealthChecks" Version="10.0.15" />
     <PackageReference Include="Microsoft.Extensions.Http" Version="10.0.15" />
     <PackageReference Include="Microsoft.Extensions.Options.ConfigurationExtensions" Version="10.0.15" />

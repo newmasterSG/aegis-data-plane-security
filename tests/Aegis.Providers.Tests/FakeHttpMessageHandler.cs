@@ -4,7 +4,11 @@ using System.Text;
 namespace Aegis.Providers.Tests;
 
 /// <summary>A captured outgoing request. The body is read eagerly because HttpClient disposes request content.</summary>
-public sealed record RecordedRequest(HttpMethod Method, Uri Uri, string? Authorization, string? Body);
+public sealed record RecordedRequest(HttpMethod Method, Uri Uri, string? Authorization, string? Body)
+{
+    /// <summary>Request and content headers, names as sent.</summary>
+    public IReadOnlyDictionary<string, string> Headers { get; init; } = new Dictionary<string, string>();
+}
 
 /// <summary>Scripted HTTP backend: each request is recorded and answered by the supplied responder.</summary>
 public sealed class FakeHttpMessageHandler(Func<HttpRequestMessage, HttpResponseMessage> responder) : HttpMessageHandler
@@ -32,7 +36,9 @@ public sealed class FakeHttpMessageHandler(Func<HttpRequestMessage, HttpResponse
         cancellationToken.ThrowIfCancellationRequested();
 
         var body = request.Content is null ? null : await request.Content.ReadAsStringAsync(cancellationToken);
-        Requests.Add(new RecordedRequest(request.Method, request.RequestUri!, request.Headers.Authorization?.ToString(), body));
+        var headers = request.Headers.Concat(request.Content?.Headers ?? Enumerable.Empty<KeyValuePair<string, IEnumerable<string>>>())
+            .ToDictionary(h => h.Key, h => string.Join(", ", h.Value), StringComparer.OrdinalIgnoreCase);
+        Requests.Add(new RecordedRequest(request.Method, request.RequestUri!, request.Headers.Authorization?.ToString(), body) { Headers = headers });
 
         return responder(request);
     }
