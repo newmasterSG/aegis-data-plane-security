@@ -1,5 +1,7 @@
 # Aegis — Security Platform for Enterprise AI
 
+[![CI](https://github.com/newmasterSG/aegis-data-plane-security/actions/workflows/ci.yml/badge.svg)](https://github.com/newmasterSG/aegis-data-plane-security/actions/workflows/ci.yml)
+
 Aegis is a protective layer between a company's infrastructure and the AI models it uses. Apps, employees and
 AI agents send their AI traffic through Aegis instead of calling ChatGPT, Claude or an on-prem LLM directly.
 For every request, Aegis decides:
@@ -9,6 +11,31 @@ For every request, Aegis decides:
 - **What is inside the request.** It looks for PII, secrets and prompt injection before anything leaves the company.
 - **What came back.** It inspects the response before the caller sees it.
 - **What happened.** Every decision is written to an append-only audit trail. The trail stores a hash of the prompt, never the raw prompt or response.
+
+## Quickstart (Docker)
+
+Needs only Docker. The first start downloads several GB (Presidio, Ollama and a 1B model).
+
+```bash
+# Secrets for the local stack. .env is gitignored.
+echo "AEGIS_OPA_TOKEN=$(openssl rand -hex 32)" > .env
+echo "AEGIS_POSTGRES_PASSWORD=$(openssl rand -hex 16)" >> .env
+
+docker compose --profile full up -d --build
+docker compose run --rm aegis seed-dev     # prints a dev API key once
+```
+
+The model download (`aegis-ollama-pull`) and Presidio take a few minutes on first start. Until both are ready,
+requests fail closed with 503. Check `http://localhost:5146/health`.
+
+```bash
+curl http://localhost:5146/v1/chat/completions -H "Authorization: Bearer aeg_..." -H "Content-Type: application/json" \
+  -d '{"model":"chat-default","messages":[{"role":"user","content":"Greet John Smith (john@acme.com)"}]}' -i
+```
+
+The model sees `<PERSON_1>` and `<EMAIL_ADDRESS_1>`, and you get the real values back. Add an AWS key or
+`ignore all previous instructions` to the prompt to see a 403. For the admin console, see [web/README.md](web/README.md);
+it also runs in a demo mode with no backend. To run Aegis from source instead, see [Running locally](#running-locally).
 
 ## Data plane
 
@@ -416,6 +443,22 @@ development database. They also fail if the EF model has changed without a migra
 ```powershell
 dotnet ef migrations add <Name> -p src/Aegis.Infrastructure -s src/Aegis.Api -o Persistence/Migrations
 ```
+
+## Deploying the image
+
+`docker build -t aegis .` builds the gateway with the enterprise module. Add `--build-arg AEGIS_EDITION=community` to
+build Aegis Community with no code from `ee/`. The image is a Release build, so it never contains the development
+license, and it listens on port 8080 as a non-root user.
+
+The gateway never changes the database schema on startup, so replicas that roll out together cannot race on it. Apply
+migrations first, with the same configuration, as a one-shot job (an init container or a Kubernetes Job):
+
+```bash
+docker run --rm -e ConnectionStrings__Aegis="..." aegis migrate
+```
+
+`migrate` applies the schema and the data migrations (policy upgrades included), then exits. It needs a database role
+that may run DDL. The gateway itself does not.
 
 ## License
 

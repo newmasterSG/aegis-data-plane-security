@@ -9,10 +9,12 @@ using Aegis.Enterprise;
 #endif
 using Aegis.Gateway;
 using Aegis.Infrastructure;
+using Aegis.Infrastructure.Persistence;
 using Aegis.Policy;
 using Aegis.Providers;
 using Aegis.Security;
 using Microsoft.AspNetCore.Diagnostics.HealthChecks;
+using Microsoft.EntityFrameworkCore;
 
 var builder = WebApplication.CreateBuilder(args);
 
@@ -21,6 +23,7 @@ builder.Configuration.AddAegisSecretSources();
 
 var isSeedCommand = args.Contains(DevSeeder.Command);
 var isResetAdministratorCommand = args.Contains("reset-administrator");
+var isMigrateCommand = args.Contains("migrate");
 
 builder.Services.AddOpenApi();
 builder.Services.AddSingleton(TimeProvider.System);
@@ -36,7 +39,7 @@ builder.Services.ConfigureHttpJsonOptions(o =>
 builder.Services.AddAegisPersistence(builder.Configuration);
 builder.Services.AddAegisProviders(builder.Configuration);
 builder.Services.AddAegisSecurity(builder.Configuration);
-builder.Services.AddAegisPolicy(builder.Configuration, enableSync: !isSeedCommand && !isResetAdministratorCommand);
+builder.Services.AddAegisPolicy(builder.Configuration, enableSync: !isSeedCommand && !isResetAdministratorCommand && !isMigrateCommand);
 builder.Services.AddAegisGateway(); // Aegis Community, unless the enterprise module replaces the edition
 
 #if AEGIS_EE
@@ -49,6 +52,17 @@ builder.Services.AddAegisEnterprise(builder.Configuration, builder.Environment);
 builder.Services.AddAegisAuth(builder.Configuration);
 
 var app = builder.Build();
+
+// Applies the schema and data migrations (policy upgrades included) without the .NET SDK, e.g. as a one-shot container
+// before the gateway starts. The gateway never migrates on its own startup, so replicas rolling out together cannot
+// race on the schema, and a running gateway never needs DDL rights.
+if (isMigrateCommand)
+{
+    await using var scope = app.Services.CreateAsyncScope();
+    await scope.ServiceProvider.GetRequiredService<AegisDbContext>().Database.MigrateAsync();
+    Console.WriteLine("The database schema is up to date.");
+    return;
+}
 
 if (isSeedCommand)
 {

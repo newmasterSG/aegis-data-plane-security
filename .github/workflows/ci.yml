@@ -1,0 +1,68 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  dotnet:
+    name: Build and test (.NET)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-dotnet@v5
+        with:
+          dotnet-version: 10.0.x
+
+      - name: Build
+        run: dotnet build Aegis.slnx -c Release
+
+      # Persistence tests start PostgreSQL with Testcontainers; the runner has Docker. Live Ollama tests skip
+      # themselves unless AEGIS_LIVE_OLLAMA_URL is set.
+      - name: Test
+        run: dotnet test --solution Aegis.slnx -c Release --no-build
+
+      # Aegis Community must build with no code from ee/.
+      - name: Community-only build
+        run: dotnet build src/Aegis.Api -c Release -p:AegisEdition=community
+
+  policies:
+    name: Rego policy tests
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - name: opa test
+        run: docker run --rm -v "${PWD}/policies:/policies:ro" openpolicyagent/opa:latest test /policies -v
+
+  web:
+    name: Web console
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: web
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+      - run: npm ci
+      - run: npx ng test --watch=false
+      - run: npm run build
+
+  image:
+    name: Docker image
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - name: Build image
+        run: docker build -t aegis:ci .

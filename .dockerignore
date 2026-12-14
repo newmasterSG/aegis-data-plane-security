@@ -1,0 +1,17 @@
+# Keep the build context to what the API image needs, and never send secrets to the builder.
+.git
+.github
+.vs
+.vscode
+.env
+*.env
+**/*.private.pem
+**/*.user
+**/bin
+**/obj
+**/TestResults
+tests
+ee/tests
+web
+deploy
+*.md

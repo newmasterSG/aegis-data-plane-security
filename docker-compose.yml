@@ -1,10 +1,14 @@
-# Local dependencies of Aegis: model backend (Ollama), PII detection (Presidio), policy (OPA), identity (Keycloak).
+# Aegis and its dependencies: model backend (Ollama), PII detection (Presidio), policy (OPA), identity (Keycloak).
 #
-# PostgreSQL is not defined here: development reuses an existing PostgreSQL 17 instance on localhost:5432
-# (see README.md). Connection details come from user-secrets, never from this file.
-#
+# Development (Aegis runs from source with `dotnet run`, against your own PostgreSQL on localhost:5432):
 #   docker compose up -d
 #   docker exec aegis-ollama ollama pull llama3.2:1b
+#
+# Everything in containers, including Aegis and PostgreSQL (the "full" profile):
+#   docker compose --profile full up -d --build
+#   docker compose run --rm aegis seed-dev        # prints a dev API key once
+# Aegis listens on http://localhost:5146. Both modes need AEGIS_OPA_TOKEN in .env; "full" also needs
+# AEGIS_POSTGRES_PASSWORD. .env is gitignored; secrets never go in this file.
 #
 # vLLM needs an NVIDIA GPU with CUDA. It is opt-in:
 #   docker compose --profile gpu up -d vllm
@@ -12,7 +16,84 @@
 
 name: aegis
 
+# Settings for the Aegis containers: every dependency by its service name.
+x-aegis-environment: &aegis-environment
+  # GSS encryption off: the .NET runtime image has no Kerberos library, and Npgsql would log an error trying it.
+  ConnectionStrings__Aegis: Host=postgres;Port=5432;Database=aegis;Username=aegis;Password=${AEGIS_POSTGRES_PASSWORD:-};GSS Encryption Mode=Disable
+  Aegis__Providers__Ollama__BaseUrl: http://ollama:11434
+  Aegis__Security__Presidio__BaseUrl: http://presidio-analyzer:3000
+  Aegis__Policy__Opa__BaseUrl: http://opa:8181
+  Aegis__Policy__Opa__Token: ${AEGIS_OPA_TOKEN:-}
+  # Keycloak over plain HTTP on the compose network. Tokens are issued for http://localhost:8080 (see keycloak
+  # below), and the discovery document reports that issuer, so tokens fetched from the host validate here.
+  Aegis__Auth__Oidc__Authority: http://keycloak:8080/realms/aegis
+  Aegis__Auth__Oidc__RequireHttpsMetadata: "false"
+
 services:
+  # ── "full" profile: Aegis itself, its database and the default model ─────────────────────────────────────────
+
+  postgres:
+    profiles: ["full"]
+    image: postgres:17
+    container_name: aegis-postgres
+    environment:
+      POSTGRES_DB: aegis
+      POSTGRES_USER: aegis
+      # Not ":?": Compose would then demand it even without the "full" profile. An empty value still stops
+      # startup, because the postgres image refuses to initialize without a password.
+      POSTGRES_PASSWORD: ${AEGIS_POSTGRES_PASSWORD:-}
+    # No host port: development setups already use 5432, and nothing outside the compose network needs it.
+    volumes:
+      - postgres-data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD", "pg_isready", "-U", "aegis", "-d", "aegis"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+    restart: unless-stopped
+
+  # One-shot: schema and data migrations (policy upgrades included), before the gateway starts.
+  aegis-migrate:
+    profiles: ["full"]
+    image: aegis:local
+    build: .
+    container_name: aegis-migrate
+    command: ["migrate"]
+    environment: *aegis-environment
+    depends_on:
+      postgres:
+        condition: service_healthy
+    restart: "no"
+
+  aegis:
+    profiles: ["full"]
+    image: aegis:local
+    build: .
+    container_name: aegis
+    environment: *aegis-environment
+    ports:
+      - "5146:8080"
+    # Presidio, OPA and Ollama are not waited for: until they answer, requests fail closed with 503.
+    depends_on:
+      aegis-migrate:
+        condition: service_completed_successfully
+    restart: unless-stopped
+
+  # One-shot: pulls the model that the seed-dev route uses.
+  ollama-pull:
+    profiles: ["full"]
+    image: ollama/ollama:latest
+    container_name: aegis-ollama-pull
+    environment:
+      OLLAMA_HOST: http://ollama:11434
+    entrypoint: ["ollama", "pull", "llama3.2:1b"]
+    depends_on:
+      ollama:
+        condition: service_healthy
+    restart: "no"
+
+  # ── Dependencies (always started) ─────────────────────────────────────────────────────────────────────────────
+
   ollama:
     image: ollama/ollama:latest
     container_name: aegis-ollama
@@ -65,10 +146,12 @@ services:
 
   # Identity for people (OIDC). DEV ONLY: start-dev, in-container storage, demo users from deploy/keycloak.
   # Admin console: http://localhost:8080 (admin / admin).
+  # Tokens are always issued for http://localhost:8080, the URL clients on the host use. Back-channel URLs (keys,
+  # discovery) follow the request, so the Aegis container can fetch them from http://keycloak:8080.
   keycloak:
     image: quay.io/keycloak/keycloak:26.6.3
     container_name: aegis-keycloak
-    command: ["start-dev", "--import-realm", "--http-port=8080"]
+    command: ["start-dev", "--import-realm", "--http-port=8080", "--hostname=http://localhost:8080", "--hostname-backchannel-dynamic=true"]
     environment:
       KC_BOOTSTRAP_ADMIN_USERNAME: admin
       KC_BOOTSTRAP_ADMIN_PASSWORD: admin
@@ -105,5 +188,6 @@ services:
     restart: unless-stopped
 
 volumes:
+  postgres-data:
   ollama-data:
   hf-cache:
