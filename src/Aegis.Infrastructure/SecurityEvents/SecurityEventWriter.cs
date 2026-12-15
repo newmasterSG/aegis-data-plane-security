@@ -29,14 +29,14 @@ internal sealed class SecurityEventWriter(
 
         try
         {
-            while (await sink.Reader.WaitToReadAsync(stoppingToken))
+            while (await sink.Reader.WaitToReadAsync(stoppingToken).ConfigureAwait(false))
             {
                 while (batch.Count < MaxBatch && sink.Reader.TryRead(out var item))
                 {
                     batch.Add(item);
                 }
 
-                await PersistAsync(batch, CancellationToken.None);
+                await PersistAsync(batch, CancellationToken.None).ConfigureAwait(false);
                 batch.Clear();
 
                 var dropped = sink.Dropped;
@@ -49,14 +49,39 @@ internal sealed class SecurityEventWriter(
         }
         catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested)
         {
-            // Shutting down: flush what is already queued.
-            while (sink.Reader.TryRead(out var item))
-            {
-                batch.Add(item);
-            }
-
-            await PersistAsync(batch, CancellationToken.None);
+            // Shutting down: StopAsync flushes what is still queued.
         }
+    }
+
+    /// <summary>
+    /// Flushes the queue on shutdown. The flush lives here and not in <see cref="ExecuteAsync"/>: since .NET 10,
+    /// <c>ExecuteAsync</c> is started on the thread pool with the stopping token, so a host that stops soon after it
+    /// started can cancel it before it ever runs. The events queued by then would be missing from
+    /// <c>security_events</c> (they are still in the structured log). <c>StopAsync</c> always runs.
+    /// </summary>
+    public override async Task StopAsync(CancellationToken cancellationToken)
+    {
+        await base.StopAsync(cancellationToken).ConfigureAwait(false);
+
+        // The channel has a single reader. If the host's shutdown timeout ended the wait while ExecuteAsync is still
+        // persisting, leave the queue to it instead of reading concurrently.
+        if (ExecuteTask is { IsCompleted: false })
+        {
+            return;
+        }
+
+        var batch = new List<SecurityEvent>(MaxBatch);
+        while (sink.Reader.TryRead(out var item))
+        {
+            batch.Add(item);
+            if (batch.Count == MaxBatch)
+            {
+                await PersistAsync(batch, CancellationToken.None).ConfigureAwait(false);
+                batch.Clear();
+            }
+        }
+
+        await PersistAsync(batch, CancellationToken.None).ConfigureAwait(false);
     }
 
     private async Task PersistAsync(List<SecurityEvent> batch, CancellationToken cancellationToken)

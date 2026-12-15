@@ -191,13 +191,13 @@ is counted.
 | `Aegis.Infrastructure` | PostgreSQL (EF Core): tenants, keys, routes, policy versions, audit, security events |
 | `Aegis.Contracts` | Shared models and abstractions |
 
-The license server that sells (Stripe), signs and revokes licenses is vendor-side and lives in a separate, private
+The license server that sells (Paddle or Stripe), signs and revokes licenses is vendor-side and lives in a separate, private
 repository. It is not part of Aegis and is never shipped to customers.
 
 ## Licensing
 
 ```
-Stripe ─► license server ── signed token (ES256) ──► Aegis: verify with embedded public key ─► Postgres (license_state)
+Paddle ─► license server ── signed token (ES256) ──► Aegis: verify with embedded public key ─► Postgres (license_state)
              ▲                                          │
              └──────── license key + deployment id ─────┘   hourly; the token works offline until it expires
 ```
@@ -206,7 +206,7 @@ Stripe ─► license server ── signed token (ES256) ──► Aegis: verify
 
 | | Community | Professional | Enterprise |
 |---|---|---|---|
-| Price | Free forever, no license | Subscription (Stripe) | By contract (license issued by hand) |
+| Price | Free forever, no license | Subscription: [buy online](https://licence.miracle-forge-vpn.uk/pay) | By contract (license issued by hand) |
 | Gateway requests | Unlimited | Unlimited | Unlimited |
 | PII detection and redaction, secret blocking, allow / block / edit, audit | ✓ | ✓ | ✓ |
 | Callers | API keys | + people through Keycloak (`team_management`) | same |
@@ -218,6 +218,21 @@ Stripe ─► license server ── signed token (ES256) ──► Aegis: verify
 
 Anything outside the edition answers 403 `feature_not_licensed`. Features that licenses already carry, but that are not
 built or not enforced on their own yet, are marked in [LicenseFeature.cs](ee/src/Aegis.Licensing/LicenseFeature.cs).
+
+### Getting a license
+
+Buy Professional at **[licence.miracle-forge-vpn.uk/pay](https://licence.miracle-forge-vpn.uk/pay)**. Payment is
+handled by Paddle. Right after it, the page shows the license key (`aegl_...`) once: copy it then. Give it to Aegis
+with the license server's address:
+
+```bash
+Aegis__Licensing__ServerUrl=https://licence.miracle-forge-vpn.uk
+Aegis__Licensing__LicenseKey=aegl_...
+```
+
+The key is a secret, like a password. Aegis exchanges it for a token when it starts, before it accepts requests, and renews
+the token hourly. One license covers up to 3 deployments; the subscription renews automatically, and cancelling it ends the
+license at the end of the paid period.
 
 ### Open core: `src/` and `ee/`
 
@@ -248,7 +263,7 @@ In Community, the first administrator to create an API key takes the seat. To ha
 
 ```powershell
 # Customer side
-dotnet user-secrets set "Aegis:Licensing:ServerUrl" "https://licenses.example.com" --project src/Aegis.Api
+dotnet user-secrets set "Aegis:Licensing:ServerUrl" "https://licence.miracle-forge-vpn.uk" --project src/Aegis.Api
 dotnet user-secrets set "Aegis:Licensing:LicenseKey" "aegl_..." --project src/Aegis.Api
 ```
 

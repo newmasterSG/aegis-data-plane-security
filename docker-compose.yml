@@ -29,6 +29,12 @@ x-aegis-environment: &aegis-environment
   Aegis__Auth__Oidc__Authority: http://keycloak:8080/realms/aegis
   Aegis__Auth__Oidc__RequireHttpsMetadata: "false"
 
+# Always pull the base images: a cached mcr.microsoft.com/dotnet/aspnet:10.0 keeps whatever .NET patch it was pulled
+# with, and runtime security fixes ship as new images under the same tag.
+x-aegis-build: &aegis-build
+  context: .
+  pull: true
+
 services:
   # ── "full" profile: Aegis itself, its database and the default model ─────────────────────────────────────────
 
@@ -56,7 +62,7 @@ services:
   aegis-migrate:
     profiles: ["full"]
     image: aegis:local
-    build: .
+    build: *aegis-build
     container_name: aegis-migrate
     command: ["migrate"]
     environment: *aegis-environment
@@ -68,7 +74,7 @@ services:
   aegis:
     profiles: ["full"]
     image: aegis:local
-    build: .
+    build: *aegis-build
     container_name: aegis
     environment: *aegis-environment
     ports:

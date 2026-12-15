@@ -25,6 +25,12 @@ jobs:
       - name: Build
         run: dotnet build Aegis.slnx -c Release
 
+      # A package with a known vulnerability fails the build, instead of only warning in the log.
+      - name: Vulnerable packages
+        run: |
+          dotnet list Aegis.slnx package --vulnerable --include-transitive | tee vulnerable.txt
+          ! grep -q "has the following vulnerable packages" vulnerable.txt
+
       # Persistence tests start PostgreSQL with Testcontainers; the runner has Docker. Live Ollama tests skip
       # themselves unless AEGIS_LIVE_OLLAMA_URL is set.
       - name: Test
@@ -64,5 +70,6 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v5
+      # --pull: never build on a cached base image with an old .NET patch.
       - name: Build image
-        run: docker build -t aegis:ci .
+        run: docker build --pull -t aegis:ci .

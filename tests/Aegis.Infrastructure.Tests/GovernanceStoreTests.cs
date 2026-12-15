@@ -84,4 +84,34 @@ public sealed class GovernanceStoreTests(PostgresFixture postgres)
         });
         Assert.Equal(0, sink.Dropped);
     }
+
+    /// <summary>
+    /// Since .NET 10, <c>ExecuteAsync</c> is started on the thread pool with the stopping token, so a host that stops
+    /// right after it started can cancel it before it ever runs. Starting with a cancelled token makes that
+    /// deterministic: the events queued by then must still reach the database.
+    /// </summary>
+    [Fact]
+    public async Task Security_events_are_flushed_on_stop_even_if_the_writer_never_ran()
+    {
+        var marker = $"req-{Guid.NewGuid():N}";
+        var sink = new ChannelSecurityEventSink(NullLogger<ChannelSecurityEventSink>.Instance);
+        var writer = new SecurityEventWriter(sink, new FixtureContextFactory(postgres), NullLogger<SecurityEventWriter>.Instance);
+        for (var i = 0; i < 2; i++)
+        {
+            sink.Publish(new SecurityEvent
+            {
+                EventType = SecurityEventTypes.AuthenticationFailed,
+                Severity = SecuritySeverity.Medium,
+                OccurredAt = DateTimeOffset.UtcNow,
+                RequestId = marker,
+            });
+        }
+
+        await writer.StartAsync(new CancellationToken(canceled: true));
+        Assert.True(writer.ExecuteTask!.IsCanceled); // ExecuteAsync never ran
+        await writer.StopAsync(Ct);
+
+        await using var db = postgres.CreateContext();
+        Assert.Equal(2, await db.SecurityEvents.CountAsync(e => e.RequestId == marker, Ct));
+    }
 }
