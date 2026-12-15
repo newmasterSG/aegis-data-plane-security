@@ -10,15 +10,18 @@
 # as Aegis Community. Commands: no argument starts the gateway; `migrate` applies the database migrations;
 # `seed-dev` creates a dev tenant, route and API key.
 
-FROM mcr.microsoft.com/dotnet/sdk:10.0 AS build
+# The SDK stage runs on the build machine's platform and cross-compiles for the target, so multi-arch builds
+# (linux/amd64, linux/arm64) need no emulation for the compile.
+FROM --platform=$BUILDPLATFORM mcr.microsoft.com/dotnet/sdk:10.0 AS build
 ARG AEGIS_EDITION=
+ARG TARGETARCH
 WORKDIR /src
 COPY global.json Aegis.slnx ./
 COPY policies/ policies/
 COPY src/ src/
 COPY ee/src/ ee/src/
 RUN --mount=type=cache,id=aegis-nuget,target=/root/.nuget/packages \
-    dotnet publish src/Aegis.Api -c Release -o /app ${AEGIS_EDITION:+-p:AegisEdition=$AEGIS_EDITION}
+    dotnet publish src/Aegis.Api -c Release -a $TARGETARCH -o /app ${AEGIS_EDITION:+-p:AegisEdition=$AEGIS_EDITION}
 
 FROM mcr.microsoft.com/dotnet/aspnet:10.0
 WORKDIR /app

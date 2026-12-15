@@ -4,9 +4,11 @@
 #   docker compose up -d
 #   docker exec aegis-ollama ollama pull llama3.2:1b
 #
-# Everything in containers, including Aegis and PostgreSQL (the "full" profile):
-#   docker compose --profile full up -d --build
+# Everything in containers, including Aegis and PostgreSQL (the "full" profile), from the published image:
+#   docker compose --profile full up -d
 #   docker compose run --rm aegis seed-dev        # prints a dev API key once
+# Add --build to build Aegis Community from this checkout instead. AEGIS_IMAGE in .env picks another image or tag
+# (for example ghcr.io/newmastersg/aegis-community:edge for the latest main).
 # Aegis listens on http://localhost:5146. Both modes need AEGIS_OPA_TOKEN in .env; "full" also needs
 # AEGIS_POSTGRES_PASSWORD. .env is gitignored; secrets never go in this file.
 #
@@ -34,6 +36,11 @@ x-aegis-environment: &aegis-environment
 x-aegis-build: &aegis-build
   context: .
   pull: true
+  # Community, so a local build matches the published image it is tagged as.
+  args:
+    AEGIS_EDITION: community
+
+x-aegis-image: &aegis-image ${AEGIS_IMAGE:-ghcr.io/newmastersg/aegis-community:latest}
 
 services:
   # ── "full" profile: Aegis itself, its database and the default model ─────────────────────────────────────────
@@ -61,7 +68,7 @@ services:
   # One-shot: schema and data migrations (policy upgrades included), before the gateway starts.
   aegis-migrate:
     profiles: ["full"]
-    image: aegis:local
+    image: *aegis-image
     build: *aegis-build
     container_name: aegis-migrate
     command: ["migrate"]
@@ -73,7 +80,7 @@ services:
 
   aegis:
     profiles: ["full"]
-    image: aegis:local
+    image: *aegis-image
     build: *aegis-build
     container_name: aegis
     environment: *aegis-environment

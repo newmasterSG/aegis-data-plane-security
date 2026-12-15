@@ -21,9 +21,12 @@ Needs only Docker. The first start downloads several GB (Presidio, Ollama and a 
 echo "AEGIS_OPA_TOKEN=$(openssl rand -hex 32)" > .env
 echo "AEGIS_POSTGRES_PASSWORD=$(openssl rand -hex 16)" >> .env
 
-docker compose --profile full up -d --build
+docker compose --profile full up -d
 docker compose run --rm aegis seed-dev     # prints a dev API key once
 ```
+
+This runs the published Aegis Community image, `ghcr.io/newmastersg/aegis-community:latest`. Add `--build` to build it
+from your checkout instead.
 
 The model download (`aegis-ollama-pull`) and Presidio take a few minutes on first start. Until both are ready,
 requests fail closed with 503. Check `http://localhost:5146/health`.
@@ -461,7 +464,22 @@ dotnet ef migrations add <Name> -p src/Aegis.Infrastructure -s src/Aegis.Api -o 
 
 ## Deploying the image
 
-`docker build -t aegis .` builds the gateway with the enterprise module. Add `--build-arg AEGIS_EDITION=community` to
+Aegis Community is published to GitHub Container Registry for `linux/amd64` and `linux/arm64`:
+
+```bash
+docker pull ghcr.io/newmastersg/aegis-community:latest    # latest release
+```
+
+| Tag | What it is |
+|---|---|
+| `latest`, `1.2.3`, `1.2` | Releases (a `v1.2.3` git tag) |
+| `edge` | The latest commit on `main` that passed CI |
+| `sha-<commit>` | One specific commit on `main` |
+
+Every image carries a signed build provenance attestation:
+`gh attestation verify oci://ghcr.io/newmastersg/aegis-community:latest --owner newmasterSG`.
+
+To build it yourself, `docker build -t aegis .` builds the gateway with the enterprise module. Add `--build-arg AEGIS_EDITION=community` to
 build Aegis Community with no code from `ee/`. The image is a Release build, so it never contains the development
 license, and it listens on port 8080 as a non-root user.
 
@@ -469,7 +487,7 @@ The gateway never changes the database schema on startup, so replicas that roll 
 migrations first, with the same configuration, as a one-shot job (an init container or a Kubernetes Job):
 
 ```bash
-docker run --rm -e ConnectionStrings__Aegis="..." aegis migrate
+docker run --rm -e ConnectionStrings__Aegis="..." ghcr.io/newmastersg/aegis-community:latest migrate
 ```
 
 `migrate` applies the schema and the data migrations (policy upgrades included), then exits. It needs a database role
