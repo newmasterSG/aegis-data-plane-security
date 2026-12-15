@@ -25,8 +25,9 @@ docker compose --profile full up -d
 docker compose run --rm aegis seed-dev     # prints a dev API key once
 ```
 
-This runs the published Aegis Community image, `ghcr.io/newmastersg/aegis-community:latest`. Add `--build` to build it
-from your checkout instead.
+This runs the published images: the gateway (`ghcr.io/newmastersg/aegis-community`) on http://localhost:5146 and the
+admin console (`ghcr.io/newmastersg/aegis-console`) on http://localhost:5147. Add `--build` to build both from your
+checkout instead.
 
 The model download (`aegis-ollama-pull`) and Presidio take a few minutes on first start. Until both are ready,
 requests fail closed with 503. Check `http://localhost:5146/health`.
@@ -464,11 +465,27 @@ dotnet ef migrations add <Name> -p src/Aegis.Infrastructure -s src/Aegis.Api -o 
 
 ## Deploying the image
 
-Aegis Community is published to GitHub Container Registry for `linux/amd64` and `linux/arm64`:
+Two images are published to GitHub Container Registry for `linux/amd64` and `linux/arm64`:
+
+| Image | What it is |
+|---|---|
+| `ghcr.io/newmastersg/aegis-community` | The gateway and admin API (Aegis Community). Port 8080. |
+| `ghcr.io/newmastersg/aegis-console` | The admin console: the Angular build on nginx. Port 8080. Optional. |
 
 ```bash
 docker pull ghcr.io/newmastersg/aegis-community:latest    # latest release
+docker pull ghcr.io/newmastersg/aegis-console:latest
 ```
+
+The console needs to know where the gateway is: set `AEGIS_API_URL` to its address as seen from the console container
+(scheme, host and port, no path; default `http://aegis:8080`). nginx forwards only `/v1/admin/`, `/v1/me` and `/health`
+there, so the console never exposes the data plane. Run both images with the same tag.
+
+```bash
+docker run -d -p 5147:8080 -e AEGIS_API_URL=http://aegis:8080 ghcr.io/newmastersg/aegis-console:latest
+```
+
+Both images get the same tags:
 
 | Tag | What it is |
 |---|---|

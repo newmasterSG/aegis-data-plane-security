@@ -1,0 +1,56 @@
+# Only ${AEGIS_API_URL} is filled in at container start; nginx variables such as $uri are left as they are.
+
+server {
+    listen 8080;
+    server_name _;
+    root /usr/share/nginx/html;
+
+    server_tokens off;
+
+    # Applied to every response below; a location with its own add_header must repeat them.
+    add_header X-Content-Type-Options "nosniff" always;
+    add_header X-Frame-Options "DENY" always;
+    add_header Referrer-Policy "no-referrer" always;
+
+    # Only the control-plane paths the console calls. The gateway's data plane (/v1/chat/... and the rest) is not
+    # reachable through the console.
+    location /v1/admin/ {
+        proxy_pass ${AEGIS_API_URL};
+        include /etc/nginx/aegis-proxy.conf;
+    }
+
+    location = /v1/me {
+        proxy_pass ${AEGIS_API_URL};
+        include /etc/nginx/aegis-proxy.conf;
+    }
+
+    location = /health {
+        proxy_pass ${AEGIS_API_URL};
+        include /etc/nginx/aegis-proxy.conf;
+    }
+
+    # Any other API path is a plain 404, not the console's index.html: an API client pointed here by mistake gets a
+    # clear error.
+    location /v1/ {
+        return 404;
+    }
+
+    # The build gives these a content hash in their names, so they can be cached for good. (favicon.svg has none
+    # and falls through to the location below.)
+    location ~* \.(?:js|css|woff2?)$ {
+        add_header Cache-Control "public, max-age=31536000, immutable";
+        add_header X-Content-Type-Options "nosniff" always;
+        add_header X-Frame-Options "DENY" always;
+        add_header Referrer-Policy "no-referrer" always;
+        try_files $uri =404;
+    }
+
+    # Client-side routes all load index.html, which is never cached, so a new release shows up on reload.
+    location / {
+        add_header Cache-Control "no-cache";
+        add_header X-Content-Type-Options "nosniff" always;
+        add_header X-Frame-Options "DENY" always;
+        add_header Referrer-Policy "no-referrer" always;
+        try_files $uri $uri/ /index.html;
+    }
+}

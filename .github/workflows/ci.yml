@@ -67,12 +67,13 @@ jobs:
       - run: npx ng test --watch=false
       - run: npm run build
 
-  # Builds Aegis Community for linux/amd64 and linux/arm64 once every other job has passed. Pull requests only build;
-  # pushes publish to ghcr.io/<owner>/aegis-community:
+  # Builds both images for linux/amd64 and linux/arm64 once every other job has passed. Pull requests only build;
+  # pushes publish to ghcr.io/<owner>/<image>:
   #   main    -> edge, sha-<short>
   #   v1.2.3  -> 1.2.3, 1.2, latest
+  # Both images get the same tags, so aegis-console:1.2.3 is the console for aegis-community:1.2.3.
   image:
-    name: Docker image
+    name: Image ${{ matrix.image }}
     needs: [dotnet, policies, web]
     runs-on: ubuntu-latest
     permissions:
@@ -80,6 +81,18 @@ jobs:
       packages: write
       id-token: write     # build provenance attestation
       attestations: write
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - image: aegis-community
+            context: .
+            build-args: AEGIS_EDITION=community
+            description: Aegis data-plane security gateway (Community edition)
+          - image: aegis-console
+            context: web
+            build-args: ''
+            description: Aegis admin console
     env:
       PUBLISH: ${{ github.event_name == 'push' }}
     steps:
@@ -98,7 +111,7 @@ jobs:
       # Image names must be lowercase; the owner may not be.
       - name: Image name
         id: name
-        run: echo "ref=ghcr.io/${GITHUB_REPOSITORY_OWNER,,}/aegis-community" >> "$GITHUB_OUTPUT"
+        run: echo "ref=ghcr.io/${GITHUB_REPOSITORY_OWNER,,}/${{ matrix.image }}" >> "$GITHUB_OUTPUT"
 
       - id: meta
         uses: docker/metadata-action@v5
@@ -111,22 +124,22 @@ jobs:
             type=edge,branch=main
             type=sha,prefix=sha-
           labels: |
-            org.opencontainers.image.title=aegis-community
-            org.opencontainers.image.description=Aegis data-plane security gateway (Community edition)
+            org.opencontainers.image.title=${{ matrix.image }}
+            org.opencontainers.image.description=${{ matrix.description }}
 
-      # pull: never build on a cached base image with an old .NET patch.
+      # pull: never build on a cached base image with an old .NET or nginx patch.
       - id: build
         uses: docker/build-push-action@v6
         with:
-          context: .
+          context: ${{ matrix.context }}
           pull: true
           push: ${{ env.PUBLISH == 'true' }}
           platforms: linux/amd64,linux/arm64
-          build-args: AEGIS_EDITION=community
+          build-args: ${{ matrix.build-args }}
           tags: ${{ steps.meta.outputs.tags }}
           labels: ${{ steps.meta.outputs.labels }}
-          cache-from: type=gha
-          cache-to: type=gha,mode=max
+          cache-from: type=gha,scope=${{ matrix.image }}
+          cache-to: type=gha,mode=max,scope=${{ matrix.image }}
 
       - name: Attest provenance
         if: env.PUBLISH == 'true'

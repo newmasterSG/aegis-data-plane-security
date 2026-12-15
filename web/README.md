@@ -24,6 +24,13 @@ To use a real control plane:
 1. Start the Aegis API on `http://localhost:5146`. The dev server proxies `/v1` and `/health` there (see `proxy.conf.json`).
 2. Open **Management → Settings**, switch the data source to **Live**, and paste an admin bearer token.
 
+### Docker image
+
+`docker build -t aegis-console .` (from this folder) builds the console into an nginx image (non-root, port 8080). nginx
+serves the app and forwards `/v1/admin/`, `/v1/me` and `/health` to `AEGIS_API_URL` (default `http://aegis:8080`), the
+same paths `proxy.conf.json` forwards in development. The config is in `nginx/`. CI publishes it as
+`ghcr.io/newmastersg/aegis-console`, and `docker compose --profile full up -d` runs it on http://localhost:5147.
+
 The token is kept in `sessionStorage`, so it is gone when the tab closes. It is shown masked and is attached only to `/v1/` requests. Pasting a token is a development convenience. A production deployment should sign in through OIDC instead.
 
 ## Layout

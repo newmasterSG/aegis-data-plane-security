@@ -7,9 +7,10 @@
 # Everything in containers, including Aegis and PostgreSQL (the "full" profile), from the published image:
 #   docker compose --profile full up -d
 #   docker compose run --rm aegis seed-dev        # prints a dev API key once
-# Add --build to build Aegis Community from this checkout instead. AEGIS_IMAGE in .env picks another image or tag
-# (for example ghcr.io/newmastersg/aegis-community:edge for the latest main).
-# Aegis listens on http://localhost:5146. Both modes need AEGIS_OPA_TOKEN in .env; "full" also needs
+# Aegis listens on http://localhost:5146, the admin console on http://localhost:5147.
+# Add --build to build both from this checkout instead. AEGIS_IMAGE and AEGIS_CONSOLE_IMAGE in .env pick another
+# image or tag (for example ghcr.io/newmastersg/aegis-community:edge for the latest main).
+# Both modes need AEGIS_OPA_TOKEN in .env; "full" also needs
 # AEGIS_POSTGRES_PASSWORD. .env is gitignored; secrets never go in this file.
 #
 # vLLM needs an NVIDIA GPU with CUDA. It is opt-in:
@@ -90,6 +91,24 @@ services:
     depends_on:
       aegis-migrate:
         condition: service_completed_successfully
+    restart: unless-stopped
+
+  # Admin console on http://localhost:5147. nginx serves the Angular build and forwards /v1/admin, /v1/me and /health
+  # to the gateway; the data plane is not reachable through it.
+  aegis-console:
+    profiles: ["full"]
+    image: ${AEGIS_CONSOLE_IMAGE:-ghcr.io/newmastersg/aegis-console:latest}
+    build:
+      context: ./web
+      pull: true
+    container_name: aegis-console
+    environment:
+      AEGIS_API_URL: http://aegis:8080
+    ports:
+      - "5147:8080"
+    # nginx looks up the gateway's name when it starts.
+    depends_on:
+      - aegis
     restart: unless-stopped
 
   # One-shot: pulls the model that the seed-dev route uses.
