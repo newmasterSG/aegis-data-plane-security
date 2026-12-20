@@ -20,7 +20,9 @@ COPY global.json Aegis.slnx ./
 COPY policies/ policies/
 COPY src/ src/
 COPY ee/src/ ee/src/
-RUN --mount=type=cache,id=aegis-nuget,target=/root/.nuget/packages \
+# sharing=locked: a multi-arch build runs this step once per platform in parallel, and two NuGet restores extracting
+# into one shared cache break each other ("Could not find file .../<random>.qlv").
+RUN --mount=type=cache,id=aegis-nuget,target=/root/.nuget/packages,sharing=locked \
     dotnet publish src/Aegis.Api -c Release -a $TARGETARCH -o /app ${AEGIS_EDITION:+-p:AegisEdition=$AEGIS_EDITION}
 
 FROM mcr.microsoft.com/dotnet/aspnet:10.0

@@ -11,7 +11,7 @@
 FROM --platform=$BUILDPLATFORM node:24-slim AS build
 WORKDIR /src
 COPY package.json package-lock.json ./
-RUN --mount=type=cache,id=aegis-npm,target=/root/.npm \
+RUN --mount=type=cache,id=aegis-npm,target=/root/.npm,sharing=locked \
     npm ci --no-audit --no-fund
 COPY . .
 RUN npm run build
